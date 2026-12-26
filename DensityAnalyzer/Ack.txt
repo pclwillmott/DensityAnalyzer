@@ -1,0 +1,15 @@
+
+Acknowledgments
+Film Density & EI Analyzer
+
+Sensitometric Methodology & Literature References:
+- Eastman Kodak Company — Sensitometry, and Image-Structure Characteristics of Sensitized Materials (Kodak Data Booklet SE-1, Issue F, Kodak Limited London, pp. 1–7).
+- Niederpruem, C. J., Nelson, C. N., & Yule, J. A. C. (1966) — "Contrast Index,"Photographic Science and Engineering, 10(1), pp. 35–41.
+- Harman Technology Limited / Ilford Photo — Technical Information Sheets for Ilford FP4 Plus, HP5 Plus, and Delta Professional Films (Average Gradient G-bar determination across a 1.50 log E span above Base + Fog + 0.10).
+- Adams, Ansel — The Negative (The Ansel Adams Photography Series, Book 2, Little, Brown and Company).
+
+Software Frameworks:
+- Built using native Apple macOS frameworks: SwiftUI, AppKit, Foundation, CoreGraphics, and UniformTypeIdentifiers.
+
+Trademarks:
+- Kodak, Tri-X, T-Max, D-76, XTOL, and HC-110 are trademarks of Eastman Kodak Company and Kodak Alaris. Ilford, FP4 Plus, HP5 Plus, Delta, Kentmere, ID-11, and Ilfotec are trademarks of Harman Technology Limited. Rodinal and Adonal are trademarks of ADOX Fotowerke GmbH. All product names are referenced strictly for darkroom calibration compatibility.
