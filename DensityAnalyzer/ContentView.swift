@@ -149,9 +149,11 @@ struct ContentView: View {
     return VStack(spacing: 22) {
       Spacer()
 
-      Image(systemName: "film.stack")
-        .font(.system(size: 54))
-        .foregroundColor(.accentColor)
+      Image(nsImage: NSApp.applicationIconImage)
+        .resizable()
+        .interpolation(.high)
+        .aspectRatio(contentMode: .fit)
+        .frame(width: 256, height: 256)
 
       VStack(spacing: 6) {
         Text("Film Density & EI Analyzer")

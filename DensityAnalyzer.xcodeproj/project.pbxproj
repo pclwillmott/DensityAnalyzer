@@ -33,7 +33,9 @@
 		DA99203830DDA6C000378C0F /* Exceptions for "DensityAnalyzer" folder in "DensityAnalyzer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Ack.txt,
 				Info.plist,
+				License.txt,
 			);
 			target = DA991FFA30DD73F200378C0F /* DensityAnalyzer */;
 		};
