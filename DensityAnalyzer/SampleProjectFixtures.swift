@@ -27,8 +27,8 @@
 //
 //   27/12/2026  Paul Willmott - SampleProjectFixtures.swift created with 2-space
 //                               indentation & task-specific debug fixtures
-//   27/12/2026  Paul Willmott - Added .developNegative sample fixture so switch
-//                               over CalibrationTask is exhaustive
+//   27/12/2026  Paul Willmott - Fixed rawInputs keys to 0...10 and added a
+//                               dedicated ISO 6:1993 sample fixture (ISO 125/22°)
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -128,8 +128,8 @@ enum SampleProjectFixtures {
       exposureSettings: remembered.exposureSettings,
       basePlusFog: "0.10",
       rawInputs: [
-        1: "0.12", 2: "0.18", 3: "0.28", 4: "0.41", 5: "0.55",
-        6: "0.70", 7: "0.85", 8: "1.00", 9: "1.14", 10: "1.27", 11: "1.39"
+        0: "0.11", 1: "0.19", 2: "0.31", 3: "0.45", 4: "0.59",
+        5: "0.73", 6: "0.87", 7: "1.01", 8: "1.14", 9: "1.26", 10: "1.37"
       ]
     )
 
@@ -151,8 +151,8 @@ enum SampleProjectFixtures {
       exposureSettings: remembered.exposureSettings,
       basePlusFog: "0.11",
       rawInputs: [
-        1: "0.14", 2: "0.22", 3: "0.35", 4: "0.52", 5: "0.70",
-        6: "0.88", 7: "1.06", 8: "1.24", 9: "1.42", 10: "1.58", 11: "1.73"
+        0: "0.12", 1: "0.22", 2: "0.36", 3: "0.53", 4: "0.71",
+        5: "0.89", 6: "1.07", 7: "1.25", 8: "1.42", 9: "1.58", 10: "1.73"
       ]
     )
 
@@ -174,8 +174,8 @@ enum SampleProjectFixtures {
       exposureSettings: remembered.exposureSettings,
       basePlusFog: "0.12",
       rawInputs: [
-        1: "0.16", 2: "0.26", 3: "0.43", 4: "0.64", 5: "0.86",
-        6: "1.08", 7: "1.30", 8: "1.52", 9: "1.72", 10: "1.90", 11: "2.06"
+        0: "0.13", 1: "0.25", 2: "0.43", 3: "0.65", 4: "0.88",
+        5: "1.11", 6: "1.34", 7: "1.56", 8: "1.77", 9: "1.96", 10: "2.13"
       ]
     )
 
@@ -190,7 +190,6 @@ enum SampleProjectFixtures {
       datasets: [strip1, strip2, strip3]
     )
   }
-
   private static func makeIlfordGBarSample() -> DensityProject {
     var proj = makeKodakCISample()
     proj.name = "Sample Ilford Ḡ Calibration"
@@ -204,8 +203,8 @@ enum SampleProjectFixtures {
     let remembered = UserDefaultsTemplate.load()
 
     let rawMatchedCurve: [Int: String] = [
-      1: "0.14", 2: "0.22", 3: "0.35", 4: "0.52", 5: "0.70",
-      6: "0.88", 7: "1.06", 8: "1.24", 9: "1.42", 10: "1.58", 11: "1.73"
+      0: "0.12", 1: "0.22", 2: "0.36", 3: "0.53", 4: "0.71",
+      5: "0.89", 6: "1.07", 7: "1.25", 8: "1.42", 9: "1.58", 10: "1.73"
     ]
 
     let t18 = DensityDataset(
@@ -281,10 +280,89 @@ enum SampleProjectFixtures {
   }
 
   private static func makeISOSpeedSample() -> DensityProject {
-    var proj = makeKodakCISample()
-    proj.name = "Sample ISO 6:1993 Film Speed"
-    proj.calibrationTask = .isoFilmSpeed
-    return proj
+    let baseDate = Calendar.current.startOfDay(for: Date.now)
+    let remembered = UserDefaultsTemplate.load()
+
+    // ISO 6:1993 test strips metered at EI 125 (Zone V = 1.50 log E, point m at 0.90 log E)
+    let isoStrip1 = DensityDataset(
+      id: UUID(),
+      title: "ISO Strip 01 — 08:30 (ΔD 0.68)",
+      isOverlayed: true,
+      wedgeMode: .elevenStep,
+      metadata: RollMetadata(
+        rollNumber: "01",
+        testDate: baseDate,
+        filmStock: "Ilford FP4 Plus 125",
+        testedEI: 125,
+        developer: "Ilford ID-11 (1+1)",
+        devTime: "08:30",
+        temperatureC: 20.0,
+        agitation: .ilfordStandard
+      ),
+      exposureSettings: remembered.exposureSettings,
+      basePlusFog: "0.10",
+      rawInputs: [
+        0: "0.10", 1: "0.11", 2: "0.14", 3: "0.19", 4: "0.33",
+        5: "0.49", 6: "0.65", 7: "0.81", 8: "0.97", 9: "1.12", 10: "1.26"
+      ]
+    )
+
+    let isoStrip2 = DensityDataset(
+      id: UUID(),
+      title: "ISO Strip 02 — 11:00 (ΔD 0.80)",
+      isOverlayed: true,
+      wedgeMode: .elevenStep,
+      metadata: RollMetadata(
+        rollNumber: "02",
+        testDate: baseDate,
+        filmStock: "Ilford FP4 Plus 125",
+        testedEI: 125,
+        developer: "Ilford ID-11 (1+1)",
+        devTime: "11:00",
+        temperatureC: 20.0,
+        agitation: .ilfordStandard
+      ),
+      exposureSettings: remembered.exposureSettings,
+      basePlusFog: "0.11",
+      rawInputs: [
+        0: "0.11", 1: "0.12", 2: "0.15", 3: "0.21", 4: "0.38",
+        5: "0.57", 6: "0.76", 7: "0.95", 8: "1.13", 9: "1.30", 10: "1.46"
+      ]
+    )
+
+    let isoStrip3 = DensityDataset(
+      id: UUID(),
+      title: "ISO Strip 03 — 14:30 (ΔD 0.94)",
+      isOverlayed: true,
+      wedgeMode: .elevenStep,
+      metadata: RollMetadata(
+        rollNumber: "03",
+        testDate: baseDate,
+        filmStock: "Ilford FP4 Plus 125",
+        testedEI: 125,
+        developer: "Ilford ID-11 (1+1)",
+        devTime: "14:30",
+        temperatureC: 20.0,
+        agitation: .ilfordStandard
+      ),
+      exposureSettings: remembered.exposureSettings,
+      basePlusFog: "0.12",
+      rawInputs: [
+        0: "0.12", 1: "0.13", 2: "0.17", 3: "0.23", 4: "0.43",
+        5: "0.65", 6: "0.87", 7: "1.09", 8: "1.30", 9: "1.50", 10: "1.68"
+      ]
+    )
+
+    return DensityProject(
+      id: UUID(),
+      name: "Sample ISO 6:1993 Film Speed",
+      calibrationTask: .isoFilmSpeed,
+      enlargerTarget: .diffusion,
+      ilfordGBarTarget: .diffusion,
+      referenceTempC: 20.0,
+      activeDatasetID: isoStrip2.id,
+      datasets: [isoStrip1, isoStrip2, isoStrip3]
+    )
   }
 }
 #endif
