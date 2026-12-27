@@ -1,15 +1,18 @@
-
 Acknowledgments
 Film Density & EI Analyzer
 
 Sensitometric Methodology & Literature References:
-- Eastman Kodak Company — Sensitometry, and Image-Structure Characteristics of Sensitized Materials (Kodak Data Booklet SE-1, Issue F, Kodak Limited London, pp. 1–7).
-- Niederpruem, C. J., Nelson, C. N., & Yule, J. A. C. (1966) — "Contrast Index,"Photographic Science and Engineering, 10(1), pp. 35–41.
-- Harman Technology Limited / Ilford Photo — Technical Information Sheets for Ilford FP4 Plus, HP5 Plus, and Delta Professional Films (Average Gradient G-bar determination across a 1.50 log E span above Base + Fog + 0.10).
+- International Organization for Standardization — ISO 6:1993: Photography — Black-and-white pictorial still camera negative film/process systems — Determination of ISO speed (Point m/n geometry, ΔD = 0.80 criterion, Annex A interpolation, and Table 1 speed scale).
+- Eastman Kodak Company — Sensitometry, and Image-Structure Characteristics of Sensitized Materials (Kodak Data Booklet SE-1, Issue F, Kodak Limited London, pp. 1–7), and Kodak Technical Data Sheets F-4016 (T-Max 100 / 400), F-4017 (Tri-X 320 / 400), F-4001 (T-Max P3200), F-10 (Ektapan 100), and H-1-5222 (Eastman Double-X 5222).
+- Niederpruem, C. J., Nelson, C. N., & Yule, J. A. C. (1966) — "Contrast Index," Photographic Science and Engineering, 10(1), pp. 35–41.
+- Harman Technology Limited / Ilford Photo — Technical Information Sheets for Ilford Pan F Plus, Ortho Plus, Delta 100 / 400 / 3200, FP4 Plus, HP5 Plus, SFX 200, and Kentmere Pan Films (Average Gradient G-bar across a 1.50 log E span above Base + Fog + 0.10), and Technical Information: Film Reciprocity Failure Compensation (Dec 2023).
+- Lambrecht, Ralph W., & Woodhouse, Chris — Way Beyond Monochrome (Empirical sensitometric Arrhenius temperature decay constant k = 0.0940 °C⁻¹ for dilute D-76 / ID-11 1+1).
+- Anchell, Stephen G., & Troop, Bill — The Film Developing Cookbook (Published Q₁₀ = 2.50 / k = 0.0916 °C⁻¹ thermal coefficient for Stock D-76 / ID-11).
+- Covington, Michael A. — Astrophotography for the Amateur (Exponential curve fit k = 0.0810 °C⁻¹ for Kodak HC-110 time-temperature data).
 - Adams, Ansel — The Negative (The Ansel Adams Photography Series, Book 2, Little, Brown and Company).
 
 Software Frameworks:
-- Built using native Apple macOS frameworks: SwiftUI, AppKit, Foundation, CoreGraphics, and UniformTypeIdentifiers.
+- Built using native Apple macOS frameworks: SwiftUI, AppKit, Foundation, CoreGraphics, Testing, and UniformTypeIdentifiers.
 
 Trademarks:
-- Kodak, Tri-X, T-Max, D-76, XTOL, and HC-110 are trademarks of Eastman Kodak Company and Kodak Alaris. Ilford, FP4 Plus, HP5 Plus, Delta, Kentmere, ID-11, and Ilfotec are trademarks of Harman Technology Limited. Rodinal and Adonal are trademarks of ADOX Fotowerke GmbH. All product names are referenced strictly for darkroom calibration compatibility.
+- Kodak, Tri-X, T-Max, Ektapan, Eastman Double-X, D-76, XTOL, Microdol-X, and HC-110 are trademarks of Eastman Kodak Company and Kodak Alaris. Ilford, FP4 Plus, HP5 Plus, Pan F Plus, Ortho Plus, SFX, Delta, Kentmere, ID-11, Ilfotec, Microphen, Perceptol, and Ilfosol are trademarks of Harman Technology Limited. Rodinal and Adonal are trademarks of ADOX Fotowerke GmbH. All product names are referenced strictly for darkroom calibration compatibility.

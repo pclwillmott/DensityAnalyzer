@@ -25,95 +25,190 @@
 //
 // Revision History:
 //
-//     24/12/2026  Paul Willmott - FilmStockComboBox.swift created
+//   24/12/2026  Paul Willmott - FilmStockComboBox.swift created
+//   27/12/2026  Paul Willmott - Added ReciprocityModel for Ilford/Kentmere and
+//                               Kodak datasheets, cleaned catalog & 2-space indent
 // -----------------------------------------------------------------------------
 
 import SwiftUI
 import AppKit
 
+enum ReciprocityModel: Hashable, Codable {
+  case ilfordPowerLaw(p: Double)
+  case kodakTMax100
+  case kodakTMax400
+  case kodakTriX
+  case kodakEktapan100
+  case none
+
+  var formulaSummary: String {
+    switch self {
+    case .ilfordPowerLaw(let p):
+      return String(format: "Ilford Power Law: Tc = Tm^%.2f (no compensation ≤ 1s)", p)
+    case .kodakTMax100:
+      return "Kodak Data Sheet F-4016: +1/3 stop (1–10s), +1/2 stop (10–100s), +1 stop (> 100s)"
+    case .kodakTMax400:
+      return "Kodak Data Sheet F-4016 / F-4001: +1/3 stop (1–10s), +1/2 stop (10–100s), +2/3 stop (> 100s)"
+    case .kodakTriX:
+      return "Kodak Data Sheet F-4017 / H-1-5222: +1 stop at 1s, +2 stops at 10s, +3 stops at 100s"
+    case .kodakEktapan100:
+      return "Kodak Data Sheet F-10: +1/2 stop at 1s, +1.5 stops at 10s, +2.5 stops at 100s"
+    case .none:
+      return "No reciprocity profile defined (1:1 metered time)"
+    }
+  }
+
+  func correctedSeconds(forMetered meteredSeconds: Double) -> Double {
+    guard meteredSeconds.isFinite, meteredSeconds > 0 else { return 0 }
+    switch self {
+    case .ilfordPowerLaw(let p):
+      guard meteredSeconds > 1.0 else { return meteredSeconds }
+      return pow(meteredSeconds, p)
+
+    case .kodakTMax100:
+      if meteredSeconds <= 1.0 { return meteredSeconds }
+      if meteredSeconds <= 10.0 { return meteredSeconds * pow(2.0, 1.0 / 3.0) }
+      if meteredSeconds <= 100.0 { return meteredSeconds * pow(2.0, 0.5) }
+      return meteredSeconds * 2.0
+
+    case .kodakTMax400:
+      if meteredSeconds <= 1.0 { return meteredSeconds }
+      if meteredSeconds <= 10.0 { return meteredSeconds * pow(2.0, 1.0 / 3.0) }
+      if meteredSeconds <= 100.0 { return meteredSeconds * pow(2.0, 0.5) }
+      return meteredSeconds * pow(2.0, 2.0 / 3.0)
+
+    case .kodakTriX:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let stopsAdded = 1.0 + log10(meteredSeconds)
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .kodakEktapan100:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let stopsAdded = 0.5 + log10(meteredSeconds)
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .none:
+      return meteredSeconds
+    }
+  }
+
+  static func formatExposureDuration(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds > 0 else { return "—" }
+    if seconds < 0.75 {
+      let denom = Int((1.0 / seconds).rounded())
+      return "1/\(max(2, denom))s"
+    }
+    if seconds < 10.0 {
+      let rounded = (seconds * 10.0).rounded() / 10.0
+      return rounded.truncatingRemainder(dividingBy: 1) == 0
+        ? String(format: "%.0fs", rounded)
+        : String(format: "%.1fs", rounded)
+    }
+    if seconds < 90.0 {
+      return String(format: "%.0fs", seconds.rounded())
+    }
+    let totalSec = Int(seconds.rounded())
+    let mins = totalSec / 60
+    let remSec = totalSec % 60
+    return remSec == 0 ? "\(mins)m" : String(format: "%dm %02ds", mins, remSec)
+  }
+}
+
 struct FilmStockPreset: Identifiable, Hashable {
-    let id = UUID()
-    let name: String
-    let boxISO: Int
-    
-    static let catalog: [FilmStockPreset] = [
-        // Ilford Photo (Harman Technology)
-        FilmStockPreset(name: "Ilford Pan F Plus 50", boxISO: 50),
-        FilmStockPreset(name: "Ilford Ortho Plus 80", boxISO: 80),
-        FilmStockPreset(name: "Ilford Delta 100 Professional", boxISO: 100),
-        FilmStockPreset(name: "Ilford FP4 Plus 125", boxISO: 125),
-        FilmStockPreset(name: "Ilford SFX 200", boxISO: 200),
-        FilmStockPreset(name: "Ilford Delta 400 Professional", boxISO: 400),
-        FilmStockPreset(name: "Ilford HP5 Plus 400", boxISO: 400),
-        FilmStockPreset(name: "Ilford Delta 3200 Professional", boxISO: 3200),
-        
-        // Kentmere (Harman / Ilford)
-        FilmStockPreset(name: "Kentmere Pan 100", boxISO: 100),
-        FilmStockPreset(name: "Kentmere Pan 200", boxISO: 200),
-        FilmStockPreset(name: "Kentmere Pan 400", boxISO: 400),
-        
-        // Kodak (Kodak Alaris & Eastman Kodak)
-        FilmStockPreset(name: "Kodak T-Max 100", boxISO: 100),
-        FilmStockPreset(name: "Kodak Ektapan 100", boxISO: 100),
-        FilmStockPreset(name: "Kodak Eastman Double-X 5222", boxISO: 250),
-        FilmStockPreset(name: "Kodak Tri-X 320", boxISO: 320),
-        FilmStockPreset(name: "Kodak Tri-X 400", boxISO: 400),
-        FilmStockPreset(name: "Kodak T-Max 400", boxISO: 400),
-        FilmStockPreset(name: "Kodak Ektapan 400", boxISO: 400),
-        FilmStockPreset(name: "Kodak T-Max P3200", boxISO: 3200),
-        FilmStockPreset(name: "Kodak Ektapan P3200", boxISO: 3200)
-    ]
+  let id = UUID()
+  let name: String
+  let boxISO: Int
+  let reciprocity: ReciprocityModel
+
+  static let catalog: [FilmStockPreset] = [
+    // Ilford Photo (Harman Technology Dec 2023 Reciprocity Table)
+    FilmStockPreset(name: "Ilford Pan F Plus 50", boxISO: 50, reciprocity: .ilfordPowerLaw(p: 1.33)),
+    FilmStockPreset(name: "Ilford Ortho Plus 80", boxISO: 80, reciprocity: .ilfordPowerLaw(p: 1.25)),
+    FilmStockPreset(name: "Ilford Delta 100 Professional", boxISO: 100, reciprocity: .ilfordPowerLaw(p: 1.26)),
+    FilmStockPreset(name: "Ilford FP4 Plus 125", boxISO: 125, reciprocity: .ilfordPowerLaw(p: 1.26)),
+    FilmStockPreset(name: "Ilford SFX 200", boxISO: 200, reciprocity: .ilfordPowerLaw(p: 1.43)),
+    FilmStockPreset(name: "Ilford Delta 400 Professional", boxISO: 400, reciprocity: .ilfordPowerLaw(p: 1.41)),
+    FilmStockPreset(name: "Ilford HP5 Plus 400", boxISO: 400, reciprocity: .ilfordPowerLaw(p: 1.31)),
+    FilmStockPreset(name: "Ilford Delta 3200 Professional", boxISO: 3200, reciprocity: .ilfordPowerLaw(p: 1.33)),
+
+    // Kentmere (Harman / Ilford)
+    FilmStockPreset(name: "Kentmere Pan 100", boxISO: 100, reciprocity: .ilfordPowerLaw(p: 1.26)),
+    FilmStockPreset(name: "Kentmere Pan 200", boxISO: 200, reciprocity: .ilfordPowerLaw(p: 1.28)),
+    FilmStockPreset(name: "Kentmere Pan 400", boxISO: 400, reciprocity: .ilfordPowerLaw(p: 1.30)),
+
+    // Kodak (Kodak Alaris & Eastman Kodak Technical Data Sheets)
+    FilmStockPreset(name: "Kodak T-Max 100", boxISO: 100, reciprocity: .kodakTMax100),
+    FilmStockPreset(name: "Kodak Ektapan 100", boxISO: 100, reciprocity: .kodakEktapan100),
+    FilmStockPreset(name: "Kodak Eastman Double-X 5222", boxISO: 250, reciprocity: .kodakTriX),
+    FilmStockPreset(name: "Kodak Tri-X 320", boxISO: 320, reciprocity: .kodakTriX),
+    FilmStockPreset(name: "Kodak Tri-X 400", boxISO: 400, reciprocity: .kodakTriX),
+    FilmStockPreset(name: "Kodak T-Max 400", boxISO: 400, reciprocity: .kodakTMax400),
+    FilmStockPreset(name: "Kodak T-Max P3200", boxISO: 3200, reciprocity: .kodakTMax400)
+  ]
+
+  static func reciprocityModel(for filmName: String) -> ReciprocityModel {
+    let trimmed = filmName.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let exact = catalog.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+      return exact.reciprocity
+    }
+    if let partial = catalog.first(where: { trimmed.localizedCaseInsensitiveContains($0.name) || $0.name.localizedCaseInsensitiveContains(trimmed) }) {
+      return partial.reciprocity
+    }
+    return .none
+  }
 }
 
 struct FilmStockComboBox: NSViewRepresentable {
-    @Binding var selection: String
-    var onPresetSelected: ((FilmStockPreset) -> Void)?
-    
-    func makeNSView(context: Context) -> NSComboBox {
-        let comboBox = NSComboBox()
-        comboBox.usesDataSource = false
-        comboBox.completes = true
-        comboBox.numberOfVisibleItems = 14
-        comboBox.addItems(withObjectValues: FilmStockPreset.catalog.map(\.name))
-        comboBox.stringValue = selection
-        comboBox.delegate = context.coordinator
-        return comboBox
+  @Binding var selection: String
+  var onPresetSelected: ((FilmStockPreset) -> Void)?
+
+  func makeNSView(context: Context) -> NSComboBox {
+    let comboBox = NSComboBox()
+    comboBox.usesDataSource = false
+    comboBox.completes = true
+    comboBox.controlSize = .regular
+    comboBox.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    comboBox.numberOfVisibleItems = 14
+    comboBox.addItems(withObjectValues: FilmStockPreset.catalog.map(\.name))
+    comboBox.stringValue = selection
+    comboBox.delegate = context.coordinator
+    return comboBox
+  }
+
+  func updateNSView(_ nsView: NSComboBox, context: Context) {
+    if nsView.stringValue != selection {
+      nsView.stringValue = selection
     }
-    
-    func updateNSView(_ nsView: NSComboBox, context: Context) {
-        if nsView.stringValue != selection {
-            nsView.stringValue = selection
-        }
+  }
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(self)
+  }
+
+  class Coordinator: NSObject, NSComboBoxDelegate {
+    var parent: FilmStockComboBox
+
+    init(_ parent: FilmStockComboBox) {
+      self.parent = parent
     }
-    
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
+
+    func comboBoxSelectionDidChange(_ notification: Notification) {
+      guard let comboBox = notification.object as? NSComboBox else { return }
+      let idx = comboBox.indexOfSelectedItem
+      guard idx >= 0, idx < FilmStockPreset.catalog.count else { return }
+
+      let chosen = FilmStockPreset.catalog[idx]
+      parent.selection = chosen.name
+      parent.onPresetSelected?(chosen)
     }
-    
-    class Coordinator: NSObject, NSComboBoxDelegate {
-        var parent: FilmStockComboBox
-        
-        init(_ parent: FilmStockComboBox) {
-            self.parent = parent
-        }
-        
-        func comboBoxSelectionDidChange(_ notification: Notification) {
-            guard let comboBox = notification.object as? NSComboBox else { return }
-            let idx = comboBox.indexOfSelectedItem
-            guard idx >= 0, idx < FilmStockPreset.catalog.count else { return }
-            
-            let chosen = FilmStockPreset.catalog[idx]
-            parent.selection = chosen.name
-            parent.onPresetSelected?(chosen)
-        }
-        
-        func controlTextDidChange(_ obj: Notification) {
-            guard let comboBox = obj.object as? NSComboBox else { return }
-            parent.selection = comboBox.stringValue
-            
-            if let match = FilmStockPreset.catalog.first(where: { $0.name.caseInsensitiveCompare(comboBox.stringValue) == .orderedSame }) {
-                parent.onPresetSelected?(match)
-            }
-        }
+
+    func controlTextDidChange(_ obj: Notification) {
+      guard let comboBox = obj.object as? NSComboBox else { return }
+      parent.selection = comboBox.stringValue
+
+      if let match = FilmStockPreset.catalog.first(where: { $0.name.caseInsensitiveCompare(comboBox.stringValue) == .orderedSame }) {
+        parent.onPresetSelected?(match)
+      }
     }
+  }
 }
