@@ -28,6 +28,10 @@
 //   24/12/2026  Paul Willmott - FilmStockComboBox.swift created
 //   27/12/2026  Paul Willmott - Added ReciprocityModel for Ilford/Kentmere and
 //                               Kodak datasheets, cleaned catalog & 2-space indent
+//   28/12/2026  Paul Willmott - Added Fujifilm Acros II, Fomapan 100/200/400,
+//                               ADOX CHS 100 II/HR-50, Rollei RPX/Retro/
+//                               Superpan, and Bergger Pancro 400 reciprocity
+//                               models and catalog presets
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -39,6 +43,13 @@ enum ReciprocityModel: Hashable, Codable {
   case kodakTMax400
   case kodakTriX
   case kodakEktapan100
+  case fujifilmAcrosII
+  case fomapanClassic
+  case fomapan200
+  case adoxCHS100II
+  case adoxHR50
+  case rolleiRetro80S
+  case berggerPancro400
   case none
 
   var formulaSummary: String {
@@ -53,6 +64,20 @@ enum ReciprocityModel: Hashable, Codable {
       return "Kodak Data Sheet F-4017 / H-1-5222: +1 stop at 1s, +2 stops at 10s, +3 stops at 100s"
     case .kodakEktapan100:
       return "Kodak Data Sheet F-10: +1/2 stop at 1s, +1.5 stops at 10s, +2.5 stops at 100s"
+    case .fujifilmAcrosII:
+      return "Fujifilm Data Sheet: No compensation < 120s; +1/2 stop from 120s to 1000s"
+    case .fomapanClassic:
+      return "Foma Data Sheet (100/400): +1 stop at 1s, +3 stops at 10s, +4 stops at 100s"
+    case .fomapan200:
+      return "Foma Data Sheet (200 Creative): +1/2 stop at 1s, +1.5 stops at 10s, +3 stops at 100s"
+    case .adoxCHS100II:
+      return "ADOX CHS 100 II Data Sheet: +1/2 stop at 1s, +1 stop at 10s, +2 stops at 100s"
+    case .adoxHR50:
+      return "ADOX HR-50 Data Sheet: +1/3 stop at 1s, +1 stop at 10s, +2 stops at 100s"
+    case .rolleiRetro80S:
+      return "Rollei Data Sheet R210101: +1/2 stop at 1s, +1.5 stops at 10s, +2.5 stops at 100s"
+    case .berggerPancro400:
+      return "Bergger Data Sheet: +1/2 stop at 1s, +1 stop at 10s, +2 stops at 60s"
     case .none:
       return "No reciprocity profile defined (1:1 metered time)"
     }
@@ -82,9 +107,43 @@ enum ReciprocityModel: Hashable, Codable {
       let stopsAdded = 1.0 + log10(meteredSeconds)
       return meteredSeconds * pow(2.0, stopsAdded)
 
-    case .kodakEktapan100:
+    case .kodakEktapan100, .rolleiRetro80S:
       guard meteredSeconds >= 1.0 else { return meteredSeconds }
       let stopsAdded = 0.5 + log10(meteredSeconds)
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .fujifilmAcrosII:
+      if meteredSeconds < 120.0 { return meteredSeconds }
+      return meteredSeconds * pow(2.0, 0.5)
+
+    case .fomapanClassic:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let l = log10(meteredSeconds)
+      let stopsAdded = l <= 1.0 ? (1.0 + 2.0 * l) : (3.0 + (l - 1.0))
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .fomapan200:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let l = log10(meteredSeconds)
+      let stopsAdded = l <= 1.0 ? (0.5 + l) : (1.5 + 1.5 * (l - 1.0))
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .adoxCHS100II:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let l = log10(meteredSeconds)
+      let stopsAdded = l <= 1.0 ? (0.5 + 0.5 * l) : (1.0 + (l - 1.0))
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .adoxHR50:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let l = log10(meteredSeconds)
+      let stopsAdded = l <= 1.0 ? ((1.0 / 3.0) + (2.0 / 3.0) * l) : (1.0 + (l - 1.0))
+      return meteredSeconds * pow(2.0, stopsAdded)
+
+    case .berggerPancro400:
+      guard meteredSeconds >= 1.0 else { return meteredSeconds }
+      let l = log10(meteredSeconds)
+      let stopsAdded = l <= 1.0 ? (0.5 + 0.5 * l) : (1.0 + ((l - 1.0) / 0.77815))
       return meteredSeconds * pow(2.0, stopsAdded)
 
     case .none:
@@ -113,7 +172,6 @@ enum ReciprocityModel: Hashable, Codable {
     return remSec == 0 ? "\(mins)m" : String(format: "%dm %02ds", mins, remSec)
   }
 }
-
 struct FilmStockPreset: Identifiable, Hashable {
   let id = UUID()
   let name: String
@@ -143,7 +201,29 @@ struct FilmStockPreset: Identifiable, Hashable {
     FilmStockPreset(name: "Kodak Tri-X 320", boxISO: 320, reciprocity: .kodakTriX),
     FilmStockPreset(name: "Kodak Tri-X 400", boxISO: 400, reciprocity: .kodakTriX),
     FilmStockPreset(name: "Kodak T-Max 400", boxISO: 400, reciprocity: .kodakTMax400),
-    FilmStockPreset(name: "Kodak T-Max P3200", boxISO: 3200, reciprocity: .kodakTMax400)
+    FilmStockPreset(name: "Kodak T-Max P3200", boxISO: 3200, reciprocity: .kodakTMax400),
+
+    // Fujifilm
+    FilmStockPreset(name: "Fujifilm Neopan 100 Acros II", boxISO: 100, reciprocity: .fujifilmAcrosII),
+
+    // Foma Bohemia
+    FilmStockPreset(name: "Fomapan 100 Classic", boxISO: 100, reciprocity: .fomapanClassic),
+    FilmStockPreset(name: "Fomapan 200 Creative", boxISO: 200, reciprocity: .fomapan200),
+    FilmStockPreset(name: "Fomapan 400 Action", boxISO: 400, reciprocity: .fomapanClassic),
+
+    // ADOX
+    FilmStockPreset(name: "ADOX HR-50", boxISO: 50, reciprocity: .adoxHR50),
+    FilmStockPreset(name: "ADOX CHS 100 II", boxISO: 100, reciprocity: .adoxCHS100II),
+
+    // Rollei
+    FilmStockPreset(name: "Rollei Retro 80S", boxISO: 80, reciprocity: .rolleiRetro80S),
+    FilmStockPreset(name: "Rollei RPX 100", boxISO: 100, reciprocity: .ilfordPowerLaw(p: 1.26)),
+    FilmStockPreset(name: "Rollei Superpan 200", boxISO: 200, reciprocity: .rolleiRetro80S),
+    FilmStockPreset(name: "Rollei RPX 400", boxISO: 400, reciprocity: .ilfordPowerLaw(p: 1.31)),
+    FilmStockPreset(name: "Rollei Retro 400S", boxISO: 400, reciprocity: .rolleiRetro80S),
+
+    // Bergger
+    FilmStockPreset(name: "Bergger Pancro 400", boxISO: 400, reciprocity: .berggerPancro400)
   ]
 
   static func reciprocityModel(for filmName: String) -> ReciprocityModel {

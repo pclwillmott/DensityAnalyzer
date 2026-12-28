@@ -29,6 +29,8 @@
 //   27/12/2026  Paul Willmott - Launch on Project Launcher (nil project unless
 //                               recovering), added Create Project Assistant
 //                               support & 2-space indentation
+//   28/12/2026  Paul Willmott - Prompt NSSavePanel during createProject(from:)
+//                               and pull wedge/target defaults from template
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -163,54 +165,65 @@ final class ProjectStore {
     guard confirmDiscardIfNeeded() else { return }
     isShowingNewProjectAssistant = true
   }
+  @discardableResult
+  func createProject(from config: NewProjectConfiguration) -> Bool {
+    let panel = NSSavePanel()
+    let densityType = UTType(filenameExtension: "densityproj") ?? .densityProject
+    panel.allowedContentTypes = [densityType]
+    panel.allowsOtherFileTypes = false
+    let defaultSafeName = config.task.defaultProjectName.replacingOccurrences(of: " ", with: "-")
+    panel.nameFieldStringValue = "\(defaultSafeName).densityproj"
+    panel.title = "Save New Project"
 
-  func createProject(from config: NewProjectConfiguration) {
-    let rec = DevelopmentTimeCatalog.recommend(
-      filmStock: config.filmStock,
-      developer: config.developer,
-      temperatureC: config.temperatureC,
-      testedEI: config.testedEI
-    )
-    let startingTime = rec.formattedTime.contains(":") ? rec.formattedTime : "11:00"
+    guard panel.runModal() == .OK, var url = panel.url else {
+      return false
+    }
+    if url.pathExtension.lowercased() != "densityproj" {
+      url = url.deletingPathExtension().appendingPathExtension("densityproj")
+    }
+
+    let chosenName = url.deletingPathExtension().lastPathComponent
     let remembered = UserDefaultsTemplate.load()
 
     var initialDataset = DensityDataset(
       id: UUID(),
       title: config.task == .developNegative ? "Roll 01" : "Test 01",
       isOverlayed: true,
-      wedgeMode: config.wedgeMode,
+      wedgeMode: remembered.wedgeMode,
       metadata: RollMetadata(
         rollNumber: "01",
         testDate: Calendar.current.startOfDay(for: Date.now),
-        filmStock: config.filmStock,
-        testedEI: config.testedEI,
-        developer: config.developer,
-        devTime: startingTime,
-        temperatureC: config.temperatureC,
-        agitation: config.agitation
+        filmStock: remembered.filmStock,
+        testedEI: remembered.testedEI,
+        developer: remembered.developer,
+        devTime: remembered.devTime,
+        temperatureC: remembered.temperatureC,
+        agitation: remembered.agitation
       ),
       exposureSettings: remembered.exposureSettings,
       basePlusFog: remembered.basePlusFog,
       rawInputs: [:]
     )
-    initialDataset.exposureSettings.clampMeteredAperture(for: config.wedgeMode)
+    initialDataset.exposureSettings.clampMeteredAperture(for: remembered.wedgeMode)
 
     let created = DensityProject(
       id: UUID(),
-      name: config.projectName,
+      name: chosenName.isEmpty ? config.task.defaultProjectName : chosenName,
       calibrationTask: config.task,
-      enlargerTarget: config.enlargerTarget,
-      ilfordGBarTarget: config.ilfordGBarTarget,
+      enlargerTarget: remembered.enlargerTarget,
+      ilfordGBarTarget: remembered.ilfordGBarTarget,
       referenceTempC: remembered.referenceTempC,
       activeDatasetID: initialDataset.id,
       datasets: [initialDataset]
     )
 
+    guard writeProject(created, to: url) else {
+      return false
+    }
+
     self.project = created
-    self.fileURL = nil
-    self.hasUnsavedChanges = false
-    clearRecoverySnapshot()
     UserDefaultsTemplate.save(from: created, activeDataset: initialDataset)
+    return true
   }
 
   func openProject() {
@@ -249,6 +262,7 @@ final class ProjectStore {
       presentError(title: "Could Not Open Project", message: error.localizedDescription)
     }
   }
+
   @discardableResult
   func saveProject() -> Bool {
     guard let proj = project else { return false }

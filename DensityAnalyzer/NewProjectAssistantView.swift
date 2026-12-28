@@ -27,21 +27,15 @@
 //
 //   27/12/2026  Paul Willmott - NewProjectAssistantView.swift created to guide
 //                               project type selection before project creation
+//   28/12/2026  Paul Willmott - Removed Project & Initial Roll Details, removed
+//                               Sensitometry Options & sample button, removed
+//                               section numbering & fixed sheet height
 // -----------------------------------------------------------------------------
 
 import SwiftUI
 
 struct NewProjectConfiguration {
-  var projectName: String
   var task: CalibrationTask
-  var filmStock: String
-  var testedEI: Int
-  var developer: String
-  var temperatureC: Double
-  var agitation: AgitationProtocol
-  var wedgeMode: WedgeStepMode
-  var enlargerTarget: EnlargerTarget
-  var ilfordGBarTarget: IlfordGBarTarget
 }
 
 struct NewProjectAssistantView: View {
@@ -49,28 +43,8 @@ struct NewProjectAssistantView: View {
   @Environment(\.dismiss) private var dismiss
 
   @State private var selectedTask: CalibrationTask = .developNegative
-  @State private var projectName: String = CalibrationTask.developNegative.defaultProjectName
-  @State private var hasEditedName: Bool = false
-
-  @State private var filmStock: String = "Ilford FP4 Plus 125"
-  @State private var testedEI: Int = 125
-  @State private var developer: String = "Ilford ID-11 (1+1)"
-  @State private var temperatureC: Double = 20.0
-  @State private var agitation: AgitationProtocol = .ilfordStandard
-  @State private var wedgeMode: WedgeStepMode = .elevenStep
-  @State private var enlargerTarget: EnlargerTarget = .diffusion
-  @State private var ilfordGBarTarget: IlfordGBarTarget = .diffusion
-
-  private let temperaturesC: [Double] = stride(from: 15.0, through: 28.0, by: 0.5).map { $0 }
 
   var body: some View {
-    let recommendation = DevelopmentTimeCatalog.recommend(
-      filmStock: filmStock,
-      developer: developer,
-      temperatureC: temperatureC,
-      testedEI: testedEI
-    )
-
     VStack(spacing: 0) {
       HStack(spacing: 12) {
         Image(systemName: selectedTask.systemImage)
@@ -95,7 +69,7 @@ struct NewProjectAssistantView: View {
       Divider()
 
       Form {
-        Section("1. Choose Project Type") {
+        Section("Choose Project Type") {
           ForEach(CalibrationTask.allCases) { task in
             let isSelected = selectedTask == task
             HStack(spacing: 10) {
@@ -120,87 +94,6 @@ struct NewProjectAssistantView: View {
             .contentShape(Rectangle())
             .onTapGesture {
               selectedTask = task
-              if !hasEditedName {
-                projectName = task.defaultProjectName
-              }
-            }
-          }
-        }
-
-        Section("2. Project & Initial Roll Details") {
-          TextField("Project Name", text: Binding(
-            get: { projectName },
-            set: { newVal in
-              projectName = newVal
-              hasEditedName = true
-            }
-          ))
-
-          LabeledContent("Film Stock") {
-            FilmStockComboBox(selection: $filmStock) { preset in
-              testedEI = preset.boxISO
-            }
-            .frame(width: 230)
-          }
-
-          TextField(
-            selectedTask == .isoFilmSpeed ? "Metered Reference EI" : "Rated / Tested EI",
-            value: $testedEI,
-            format: .number
-          )
-          .monospacedDigit()
-
-          LabeledContent("Developer") {
-            DeveloperComboBox(selection: $developer)
-              .frame(width: 230)
-          }
-
-          Picker("Solution Temperature", selection: $temperatureC) {
-            ForEach(temperaturesC, id: \.self) { t in
-              let cStr = t.truncatingRemainder(dividingBy: 1) == 0
-                ? String(format: "%.0f°C", t)
-                : String(format: "%.1f°C", t)
-              Text(cStr).tag(t)
-            }
-          }
-
-          Picker("Agitation", selection: $agitation) {
-            ForEach(AgitationProtocol.allCases) { item in
-              Text(item.rawValue).tag(item)
-            }
-          }
-
-          LabeledContent("Starting Dev Time") {
-            HStack(spacing: 6) {
-              Text(recommendation.formattedTime)
-                .font(.body.monospacedDigit().weight(.semibold))
-              Text(recommendation.provenanceTag)
-                .font(.caption)
-                .foregroundColor(.secondary)
-            }
-          }
-        }
-
-        if selectedTask.isSensitometric {
-          Section("3. Sensitometry Options") {
-            Picker("Step Wedge", selection: $wedgeMode) {
-              ForEach(WedgeStepMode.allCases) { mode in
-                Text(mode.rawValue).tag(mode)
-              }
-            }
-
-            if selectedTask == .kodakContrastIndex {
-              Picker("Enlarger Target", selection: $enlargerTarget) {
-                ForEach(EnlargerTarget.allCases) { target in
-                  Text(target.rawValue).tag(target)
-                }
-              }
-            } else if selectedTask == .ilfordAverageGradient {
-              Picker("Ilford Ḡ Target", selection: $ilfordGBarTarget) {
-                ForEach(IlfordGBarTarget.allCases) { target in
-                  Text(target.rawValue).tag(target)
-                }
-              }
             }
           }
         }
@@ -218,31 +111,11 @@ struct NewProjectAssistantView: View {
 
         Spacer()
 
-        #if DEBUG
-        if selectedTask.isSensitometric {
-          Button("Create with Sample Data") {
-            store.createSampleProject(for: selectedTask)
+        Button("Create Project…") {
+          let config = NewProjectConfiguration(task: selectedTask)
+          if store.createProject(from: config) {
             dismiss()
           }
-        }
-        #endif
-
-        Button("Create Project") {
-          let trimmedName = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
-          let config = NewProjectConfiguration(
-            projectName: trimmedName.isEmpty ? selectedTask.defaultProjectName : trimmedName,
-            task: selectedTask,
-            filmStock: filmStock,
-            testedEI: testedEI,
-            developer: developer,
-            temperatureC: temperatureC,
-            agitation: agitation,
-            wedgeMode: wedgeMode,
-            enlargerTarget: enlargerTarget,
-            ilfordGBarTarget: ilfordGBarTarget
-          )
-          store.createProject(from: config)
-          dismiss()
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.defaultAction)
@@ -251,19 +124,10 @@ struct NewProjectAssistantView: View {
       .padding(.vertical, 12)
       .background(Color(NSColor.controlBackgroundColor))
     }
-    .frame(width: 560, height: selectedTask.isSensitometric ? 690 : 590)
+    .frame(width: 560, height: 480)
     .onAppear {
       let remembered = UserDefaultsTemplate.load()
       selectedTask = remembered.calibrationTask
-      projectName = remembered.calibrationTask.defaultProjectName
-      filmStock = remembered.filmStock
-      testedEI = remembered.testedEI
-      developer = remembered.developer
-      temperatureC = remembered.temperatureC
-      agitation = remembered.agitation
-      wedgeMode = remembered.wedgeMode
-      enlargerTarget = remembered.enlargerTarget
-      ilfordGBarTarget = remembered.ilfordGBarTarget
     }
   }
 }

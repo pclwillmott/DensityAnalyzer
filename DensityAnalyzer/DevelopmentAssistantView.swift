@@ -30,6 +30,9 @@
 //                               AVSpeechSynthesizer voice cues & dataset sync
 //   27/12/2026  Paul Willmott - Enabled per-second clock ticks on continuous
 //                               agitation baths as well as interval cadences
+//   28/12/2026  Paul Willmott - Widened Workflow picker to prevent truncation,
+//                               removed Reset button, and removed redundant
+//                               STEP X OF Y label from right panel
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -199,12 +202,9 @@ struct DevelopmentAssistantView: View {
 
         VStack(spacing: 16) {
           if let step = currentStep {
-            HStack {
-              Text("STEP \(currentStepIndex + 1) OF \(resolvedSteps.count)")
-                .font(.caption.bold())
-                .foregroundColor(.secondary)
-              Spacer()
-              if step.isEmulsionAdjusted {
+            if step.isEmulsionAdjusted {
+              HStack {
+                Spacer()
                 Label("Extended for \(grain.rawValue)", systemImage: "film.stack")
                   .font(.caption.weight(.medium))
                   .foregroundColor(.orange)
@@ -245,8 +245,8 @@ struct DevelopmentAssistantView: View {
                 .padding(.horizontal, 24)
             }
 
-            if step.category == .preSoak && filmStock.lowercased().contains("ilford") {
-              Label("Tip: Ilford datasheets recommend omitting pre-soak on Ilford films.", systemImage: "info.circle")
+            if step.category == .preSoak && (filmStock.lowercased().contains("ilford") || filmStock.lowercased().contains("kentmere")) {
+              Label("Tip: Harman/Ilford datasheets recommend omitting pre-soak on Ilford & Kentmere films.", systemImage: "info.circle")
                 .font(.caption)
                 .foregroundColor(.orange)
             }
@@ -260,7 +260,7 @@ struct DevelopmentAssistantView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .frame(minWidth: 820, idealWidth: 900, minHeight: 540, idealHeight: 580)
+    .frame(minWidth: 820, idealWidth: 920, minHeight: 540, idealHeight: 580)
     .focusable()
     .onKeyPress(.space) {
       handleSpacebarPress()
@@ -301,7 +301,7 @@ struct DevelopmentAssistantView: View {
         }
       }
 
-      Spacer()
+      Spacer(minLength: 12)
 
       Picker("Workflow", selection: Binding(
         get: { activeWorkflow.id },
@@ -315,7 +315,7 @@ struct DevelopmentAssistantView: View {
         }
       }
       .labelsHidden()
-      .frame(width: 240)
+      .frame(minWidth: 320, idealWidth: 380, maxWidth: 440)
 
       Button {
         openWindow(id: "workflow-editor")
@@ -355,15 +355,9 @@ struct DevelopmentAssistantView: View {
             Image(systemName: isDone ? "checkmark.circle.fill" : (isCurrent ? "play.circle.fill" : "circle"))
               .foregroundColor(isDone ? .green : (isCurrent ? .accentColor : .secondary))
 
-            VStack(alignment: .leading, spacing: 2) {
-              Text("\(idx + 1). \(step.title)")
-                .font(.caption.weight(isCurrent ? .bold : .regular))
-                .lineLimit(1)
-              Text(step.cadence.rawValue)
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-            }
+            Text("\(idx + 1). \(step.title)")
+              .font(.caption.weight(isCurrent ? .bold : .regular))
+              .lineLimit(1)
 
             Spacer(minLength: 4)
 
@@ -406,12 +400,6 @@ struct DevelopmentAssistantView: View {
   }
   private func controlButtonsBar() -> some View {
     HStack(spacing: 12) {
-      Button {
-        resetSession(announceReady: true)
-      } label: {
-        Label("Reset", systemImage: "arrow.counterclockwise")
-      }
-
       Spacer()
 
       if isSessionComplete {
@@ -419,6 +407,7 @@ struct DevelopmentAssistantView: View {
           resetSession(announceReady: true)
         }
         .buttonStyle(.borderedProminent)
+        .controlSize(.large)
       } else if isWaitingForUserStart {
         Button {
           startCurrentStep()
@@ -457,16 +446,7 @@ struct DevelopmentAssistantView: View {
     isRunning = true
     lastSpokenKey = ""
 
-    if step.cadence.isModifiedIlfordWashStage {
-      let mins = max(1, step.durationSeconds / 60)
-      announcer.announce("Let stand for \(mins) minutes. Leave tank undisturbed.", chime: true)
-    } else {
-      let mins = step.durationSeconds / 60
-      let secs = step.durationSeconds % 60
-      let durSpoken = secs == 0 ? "\(mins) minutes" : "\(mins) minutes \(secs) seconds"
-      let stageName = spokenStepName(for: step)
-      announcer.announce("Starting \(stageName), \(durSpoken). \(initialCadenceCue(step.cadence))", chime: true)
-    }
+    announcer.announce(initialCadenceCue(step.cadence), chime: true)
   }
 
   private func handleTimerTick() {
@@ -497,9 +477,6 @@ struct DevelopmentAssistantView: View {
       isRunning = false
       isWaitingForUserStart = false
       isSessionComplete = true
-      if activeWorkflow.isTwoBathFixing {
-        workflowStore.incrementRollCount(for: activeWorkflow.id)
-      }
       announcer.announce("\(finishedStage.capitalized) complete. All processing steps finished. Hang film to dry.", chime: true)
     }
   }
@@ -530,6 +507,7 @@ struct DevelopmentAssistantView: View {
       }
     }
   }
+
   private func evaluatePhase() -> DarkroomPhaseState {
     if isSessionComplete { return .completed }
     if isWaitingForUserStart { return .waitingToStartStep }
@@ -541,13 +519,27 @@ struct DevelopmentAssistantView: View {
     return isAgitatingNow(step: step, remaining: remainingSeconds) ? .agitating : .resting
   }
 
-  private func playsAgitationClockTicks(_ cadence: StepAgitationCadence) -> Bool {
-    switch cadence {
-    case .continuous, .initialContinuousThenRest, .ilfordStandard, .kodakStandard, .kodakTMax, .gentleEveryMinute, .semiStand:
-      return true
-    default:
-      return false
+  private func isContinuousStage(_ cadence: StepAgitationCadence) -> Bool {
+    cadence == .continuous || cadence == .gentleSwirlNoInversion
+  }
+
+  private func initialAgitationDuration(for step: ResolvedWorkflowStep) -> Int {
+    switch step.cadence {
+    case .continuous, .gentleSwirlNoInversion, .runningWater:
+      return step.durationSeconds
+    case .initialContinuousThenRest, .semiStand:
+      return 30
+    case .ilfordStandard:
+      return 10
+    case .kodakStandard, .kodakTMax, .gentleEveryMinute:
+      return 5
+    case .modifiedIlfordWashStage1, .modifiedIlfordWashStage2, .modifiedIlfordWashStage3:
+      return 0
     }
+  }
+
+  private func isInInitialAgitationWindow(step: ResolvedWorkflowStep, elapsed: Int) -> Bool {
+    elapsed < initialAgitationDuration(for: step)
   }
 
   private func isAgitatingNow(step: ResolvedWorkflowStep, remaining: Int) -> Bool {
@@ -577,7 +569,6 @@ struct DevelopmentAssistantView: View {
       return false
     }
   }
-
   private func evaluatePeriodicAnnouncements(step: ResolvedWorkflowStep, remaining: Int) {
     let elapsed = max(0, step.durationSeconds - remaining)
     let stageName = spokenStepName(for: step)
@@ -592,24 +583,21 @@ struct DevelopmentAssistantView: View {
       return
     }
 
-    // 2. End-of-agitation: play final clock tick and speak "Rest"
-    if let restAnnouncement = endOfAgitationCue(step: step, elapsed: elapsed, remaining: remaining) {
-      announcer.playAgitationTick()
-      let key = "rest-\(currentStepIndex)-\(elapsed)"
-      if lastSpokenKey != key {
-        lastSpokenKey = key
-        announcer.announce(restAnnouncement)
-      }
-      return
-    }
-
-    // 3. Per-second clock tick during active agitation (continuous or interval)
-    if playsAgitationClockTicks(step.cadence) && isAgitatingNow(step: step, remaining: remaining) {
+    // 2. End-of-agitation final clock tick for periodic intervals (no "Rest" voice cue)
+    if isEndOfPeriodicAgitation(step: step, elapsed: elapsed, remaining: remaining) {
       announcer.playAgitationTick()
       return
     }
 
-    // 4. Advance cue spoken 3 seconds BEFORE the next agitation interval starts
+    // 3. Per-second clock tick: full stage for continuous/swirl baths, or periodic intervals after initial window
+    if isContinuousStage(step.cadence)
+      || (!isInInitialAgitationWindow(step: step, elapsed: elapsed)
+          && isAgitatingNow(step: step, remaining: remaining)) {
+      announcer.playAgitationTick()
+      return
+    }
+
+    // 4. Advance cue dynamically timed to finish ~0.5s before the first clock tick
     if let advanceCue = advanceAgitationCue(step: step, elapsed: elapsed, remaining: remaining) {
       let key = "adv-\(currentStepIndex)-\(elapsed)"
       if lastSpokenKey != key {
@@ -619,50 +607,68 @@ struct DevelopmentAssistantView: View {
     }
   }
 
-  private func endOfAgitationCue(step: ResolvedWorkflowStep, elapsed: Int, remaining: Int) -> String? {
-    guard remaining > step.pourOutWarningSeconds else { return nil }
+  private func isEndOfPeriodicAgitation(step: ResolvedWorkflowStep, elapsed: Int, remaining: Int) -> Bool {
+    guard remaining > step.pourOutWarningSeconds else { return false }
     switch step.cadence {
-    case .initialContinuousThenRest:
-      return elapsed == 30 ? "Rest." : nil
     case .ilfordStandard:
-      return (elapsed >= 10 && elapsed % 60 == 10) ? "Rest." : nil
+      return elapsed > 10 && elapsed % 60 == 10
     case .kodakStandard, .kodakTMax:
-      return (elapsed >= 5 && elapsed % 30 == 5) ? "Rest." : nil
+      return elapsed > 5 && elapsed % 30 == 5
     case .gentleEveryMinute:
-      return (elapsed >= 5 && elapsed % 60 == 5) ? "Rest." : nil
+      return elapsed > 5 && elapsed % 60 == 5
     case .semiStand:
       let mid = step.durationSeconds / 2
-      if elapsed == 30 { return "Rest until midpoint." }
-      if elapsed == mid + 5 { return "Rest." }
-      return nil
+      return elapsed == mid + 5
+    default:
+      return false
+    }
+  }
+
+  private func periodicAgitationCueText(for cadence: StepAgitationCadence) -> String? {
+    switch cadence {
+    case .ilfordStandard:
+      return "4 inversions in 10 seconds."
+    case .kodakStandard, .kodakTMax:
+      return "5 inversions in 5 seconds."
+    case .gentleEveryMinute:
+      return "1 gentle inversion in 5 seconds."
+    case .semiStand:
+      return "1 gentle inversion."
     default:
       return nil
     }
   }
 
+  private func estimatedSpeechLeadSeconds(for cue: String) -> Int {
+    let words = cue.split { $0.isWhitespace }.count
+    // At AVSpeechUtterance rate 0.48 (~0.42s/word) + 0.50s buffer before first tick
+    return max(2, Int(ceil(Double(words) * 0.42 + 0.50)))
+  }
+
   private func advanceAgitationCue(step: ResolvedWorkflowStep, elapsed: Int, remaining: Int) -> String? {
-    // Speak 3 seconds ahead so the user has the tank in hand as the agitation window begins
-    let upcomingElapsed = elapsed + 3
-    let upcomingRemaining = remaining - 3
+    guard let cue = periodicAgitationCueText(for: step.cadence) else { return nil }
+    let leadSeconds = estimatedSpeechLeadSeconds(for: cue)
+    let upcomingElapsed = elapsed + leadSeconds
+    let upcomingRemaining = remaining - leadSeconds
     guard upcomingRemaining > step.pourOutWarningSeconds else { return nil }
 
     switch step.cadence {
     case .ilfordStandard:
       if upcomingElapsed >= 60 && upcomingElapsed % 60 == 0 {
-        return "Agitate for 10 seconds."
+        return cue
       }
     case .kodakStandard, .kodakTMax:
       if upcomingElapsed >= 30 && upcomingElapsed % 30 == 0 {
-        return "Agitate for 5 seconds."
+        return cue
       }
     case .gentleEveryMinute:
       if upcomingElapsed >= 60 && upcomingElapsed % 60 == 0 {
-        return "Gentle inversion for 5 seconds."
+        return cue
       }
     case .semiStand:
       let mid = step.durationSeconds / 2
       if upcomingElapsed == mid {
-        return "Midpoint reached. Perform one gentle inversion."
+        return cue
       }
     default:
       break
@@ -729,23 +735,25 @@ struct DevelopmentAssistantView: View {
   private func initialCadenceCue(_ cadence: StepAgitationCadence) -> String {
     switch cadence {
     case .continuous:
-      return "Agitate continuously."
+      return "Continuous agitation."
     case .initialContinuousThenRest:
-      return "Agitate for 30 seconds."
+      return "30 seconds continuous agitation."
     case .ilfordStandard:
-      return "Agitate for 10 seconds."
-    case .kodakStandard, .kodakTMax:
-      return "Agitate for 5 seconds."
+      return "4 inversions in 10 seconds."
+    case .kodakStandard:
+      return "5 inversions in 5 seconds."
+    case .kodakTMax:
+      return "7 inversions in 5 seconds."
     case .gentleEveryMinute:
-      return "Gentle inversion for 5 seconds."
+      return "1 gentle inversion in 5 seconds."
     case .semiStand:
-      return "Agitate gently for 30 seconds."
+      return "30 seconds gentle agitation."
     case .modifiedIlfordWashStage1, .modifiedIlfordWashStage2, .modifiedIlfordWashStage3:
-      return "Let stand for 5 minutes. Leave tank undisturbed."
+      return "Leave tank undisturbed."
     case .runningWater:
       return "Maintain steady tempered water flow."
     case .gentleSwirlNoInversion:
-      return "Swirl gently only. Do not invert."
+      return "Gentle swirl only, do not invert."
     }
   }
 
@@ -765,7 +773,7 @@ struct DevelopmentAssistantView: View {
         return "Pour \(step.title) into the tank, then press Spacebar (or click Start Timer) to begin the \(formatMMSS(step.durationSeconds)) countdown."
       }
     }
-    return "Agitation Protocol: \(step.cadence.rawValue)"
+    return "Agitation Protocol: \(step.cadence.fullDescription)"
   }
 
   private func formatMMSS(_ seconds: Int) -> String {

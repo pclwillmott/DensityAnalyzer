@@ -29,6 +29,8 @@
 //                               building & maintaining darkroom workflows
 //   27/12/2026  Paul Willmott - Added workflow-level & per-step Pour-Out
 //                               Warning pickers for large-tank drain times
+//   28/12/2026  Paul Willmott - Removed "(Fresh)" from Bath 2 title and
+//                               removed Two-Bath Rolls Processed section
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -132,7 +134,6 @@ struct DevelopmentWorkflowEditorView: View {
       }
     }
   }
-
   @ViewBuilder
   private func workflowDetailForm(index idx: Int) -> some View {
     let wf = workflowStore.workflows[idx]
@@ -192,23 +193,10 @@ struct DevelopmentWorkflowEditorView: View {
           applyFixerDurations(index: idx)
         }
 
-        Toggle("Two-Bath Archival Fixing (Bath 1 + Fresh Bath 2)", isOn: $workflowStore.workflows[idx].isTwoBathFixing)
+        Toggle("Two-Bath Archival Fixing (Bath 1 + Bath 2)", isOn: $workflowStore.workflows[idx].isTwoBathFixing)
           .onChange(of: workflowStore.workflows[idx].isTwoBathFixing) {
             rebuildFixingSteps(index: idx)
           }
-
-        if wf.isTwoBathFixing {
-          LabeledContent("Two-Bath Rolls Processed") {
-            HStack(spacing: 10) {
-              Text("\(wf.twoBathRollCount) rolls")
-                .font(.callout.monospacedDigit().weight(.semibold))
-              Button("Rotate Baths (Discard Bath 1)") {
-                workflowStore.rotateTwoBathFixer(for: wf.id)
-              }
-              .controlSize(.small)
-            }
-          }
-        }
 
         if activeDev.lowercased().contains("pyro") && wf.fixerPreset.chemistryClass.isAcidic {
           Label("Advisory: Acidic fixer can strip Pyro image stain. Alkaline/Neutral TF-4, TF-5, TF-2, or TF-3 is recommended.", systemImage: "exclamationmark.triangle.fill")
@@ -358,7 +346,6 @@ struct DevelopmentWorkflowEditorView: View {
     .formStyle(.grouped)
     .controlSize(.regular)
   }
-
   private func durationPicker(seconds: Binding<Int>) -> some View {
     let mins = seconds.wrappedValue / 60
     let secs = seconds.wrappedValue % 60
@@ -411,7 +398,7 @@ struct DevelopmentWorkflowEditorView: View {
           ? preset.tabularTwoBathSecondsPerBath
           : preset.tabularSingleBathSeconds
       } else if cat == .fixerBath2 {
-        workflowStore.workflows[idx].steps[sIdx].customTitle = "\(preset.name) — Bath 2 (Fresh)"
+        workflowStore.workflows[idx].steps[sIdx].customTitle = "\(preset.name) — Bath 2"
         workflowStore.workflows[idx].steps[sIdx].durationSeconds = preset.cubicTwoBathSecondsPerBath
         workflowStore.workflows[idx].steps[sIdx].tabularGrainDurationSeconds = preset.tabularTwoBathSecondsPerBath
       }
@@ -440,7 +427,7 @@ struct DevelopmentWorkflowEditorView: View {
       let bath2 = WorkflowStep(
         id: UUID(),
         category: .fixerBath2,
-        customTitle: "\(preset.name) — Bath 2 (Fresh)",
+        customTitle: "\(preset.name) — Bath 2",
         durationSeconds: preset.cubicTwoBathSecondsPerBath,
         tabularGrainDurationSeconds: preset.tabularTwoBathSecondsPerBath,
         cadence: .ilfordStandard,
@@ -576,4 +563,3 @@ struct DevelopmentWorkflowEditorView: View {
     workflowStore.workflows[idx].steps.insert(contentsOf: replacementSteps, at: safeIdx)
   }
 }
-

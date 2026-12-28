@@ -29,6 +29,8 @@
 //                               task controls & 2-space indentation
 //   27/12/2026  Paul Willmott - Added Recommended Development Time, streamlined
 //                               Develop Negative mode & Development Assistant button
+//   28/12/2026  Paul Willmott - Restricted Darkroom Timer section to
+//                               developNegative project type only
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -154,7 +156,6 @@ struct ParametersTabView: View {
             .frame(width: 88)
           }
         }
-
         LabeledContent("Recommended Development Time") {
           HStack(spacing: 8) {
             Text(recommendation.formattedTime)
@@ -205,19 +206,21 @@ struct ParametersTabView: View {
         taskSpecificTargetControls
       }
 
-      Section("Darkroom Timer") {
-        HStack(spacing: 12) {
-          Button {
-            openWindow(id: "dev-assistant")
-          } label: {
-            Label("Open Development Assistant…", systemImage: "timer")
-          }
-          .buttonStyle(.borderedProminent)
+      if project.calibrationTask == .developNegative {
+        Section("Darkroom Timer") {
+          HStack(spacing: 12) {
+            Button {
+              openWindow(id: "dev-assistant")
+            } label: {
+              Label("Open Development Assistant…", systemImage: "timer")
+            }
+            .buttonStyle(.borderedProminent)
 
-          Button {
-            openWindow(id: "workflow-editor")
-          } label: {
-            Label("Workflow Setup…", systemImage: "list.bullet.rectangle")
+            Button {
+              openWindow(id: "workflow-editor")
+            } label: {
+              Label("Workflow Setup…", systemImage: "list.bullet.rectangle")
+            }
           }
         }
       }

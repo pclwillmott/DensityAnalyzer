@@ -29,6 +29,8 @@
 //   27/12/2026  Paul Willmott - Wired Create Project Assistant, Graph Paper
 //                               toggle, Development Assistant & Workflow
 //                               Assistant in Tools menu & Light Mode lock
+//   28/12/2026  Paul Willmott - Moved Step Wedge generator & print action to
+//                               standalone Tools -> Create Step Wedge window
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -60,8 +62,6 @@ struct AnalyzerDocumentState {
   let analysis: CurveAnalysisResult
   let metadata: RollMetadata
   let pinnedCurves: [PinnedCurveTest]
-  let exposureSteps: [ExposureStep]
-  let lensName: String
   let onImportCSV: () -> Void
 }
 
@@ -175,20 +175,7 @@ struct DensityAnalyzerApp: App {
         }
         .disabled(activeState?.isSensitometric != true)
       }
-
       CommandGroup(replacing: .printItem) {
-        Button("Print Step Wedge…") {
-          if let state = activeState {
-            StepWedgePDFExporter.printSheet(
-              steps: state.exposureSteps,
-              metadata: state.metadata,
-              lensName: state.lensName
-            )
-          }
-        }
-        .keyboardShortcut("p", modifiers: [.command, .control])
-        .disabled(activeState?.isSensitometric != true)
-
         Button("Print Plotted Sheet…") {
           if let state = activeState {
             ReportPDFExporter.printGraphPaper(
@@ -225,6 +212,13 @@ struct DensityAnalyzerApp: App {
       }
 
       CommandMenu("Tools") {
+        Button("Create Step Wedge…") {
+          openWindow(id: "create-step-wedge")
+        }
+        .keyboardShortcut("w", modifiers: [.command, .option])
+
+        Divider()
+
         Button("Development Assistant…") {
           openWindow(id: "dev-assistant")
         }
@@ -261,6 +255,11 @@ struct DensityAnalyzerApp: App {
     Settings {
       LensManagerView(lensStore: lensStore)
     }
+
+    Window("Create Step Wedge", id: "create-step-wedge") {
+      CreateStepWedgeView(lensStore: lensStore)
+    }
+    .windowResizability(.contentSize)
 
     Window("Darkroom Development Assistant", id: "dev-assistant") {
       DevelopmentAssistantView(workflowStore: workflowStore, projectStore: store)

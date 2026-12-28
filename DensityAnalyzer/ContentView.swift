@@ -29,6 +29,8 @@
 //   27/12/2026  Paul Willmott - Added Project Launcher, Create Project Assistant
 //                               sheet, Develop Negative 2-panel mode, and
 //                               toggleable Graph Paper canvas
+//   28/12/2026  Paul Willmott - Default & reset selectedTab to .parameters and
+//                               moved Camera Exposure tab to standalone view
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -36,7 +38,6 @@ import AppKit
 
 enum CenterPanelTab: String, CaseIterable, Identifiable {
   case parameters = "Parameters"
-  case exposure = "Camera Exposure"
   case data = "Dataset Data"
 
   var id: String { rawValue }
@@ -48,7 +49,7 @@ struct ContentView: View {
   @Binding var showGraphPaper: Bool
 
   @State private var showSidebar: Bool = true
-  @State private var selectedTab: CenterPanelTab = .data
+  @State private var selectedTab: CenterPanelTab = .parameters
 
   @State private var analyzedRows: [ZoneDensityRow] = []
   @State private var analysisResult: CurveAnalysisResult = DensityAnalyzerEngine.analyze(
@@ -107,26 +108,15 @@ struct ContentView: View {
       NewProjectAssistantView(store: store)
     }
     .onAppear { recalculateAll() }
+    .onChange(of: store.project?.id) {
+      selectedTab = .parameters
+    }
     .onChange(of: store.project) { recalculateAll() }
     .focusedSceneValue(\.analyzerState, currentDocumentState)
   }
 
-  private func resolvedExposureSettings(for dataset: DensityDataset) -> CameraExposureSettings {
-    var resolved = dataset.exposureSettings
-    if let liveLens = lensStore.lenses.first(where: { $0.id == resolved.lensID }) {
-      resolved.apply(lens: liveLens, wedgeMode: dataset.wedgeMode)
-    }
-    return resolved
-  }
-
   private var currentDocumentState: AnalyzerDocumentState? {
     guard let project = store.project, let dataset = store.activeDataset else { return nil }
-    let liveSettings = resolvedExposureSettings(for: dataset)
-    let steps = StepWedgeCalculator.generate(
-      wedgeMode: dataset.wedgeMode,
-      settings: liveSettings,
-      filmStock: dataset.metadata.filmStock
-    )
     return AnalyzerDocumentState(
       isSensitometric: project.calibrationTask.isSensitometric,
       mode: dataset.wedgeMode,
@@ -135,8 +125,6 @@ struct ContentView: View {
       analysis: analysisResult,
       metadata: dataset.metadata,
       pinnedCurves: overlayCurves,
-      exposureSteps: steps,
-      lensName: liveSettings.lensName,
       onImportCSV: { store.importCSVAsDataset() }
     )
   }
@@ -224,7 +212,6 @@ struct ContentView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color(NSColor.windowBackgroundColor))
   }
-
   private func topActionBar(project: DensityProject, dataset: DensityDataset) -> some View {
     HStack(spacing: 10) {
       Button {
@@ -286,13 +273,6 @@ struct ContentView: View {
           switch selectedTab {
           case .parameters:
             ParametersTabView(store: store, project: project, dataset: dataset)
-          case .exposure:
-            CameraExposureTabView(
-              store: store,
-              lensStore: lensStore,
-              dataset: dataset,
-              resolvedSettings: resolvedExposureSettings(for: dataset)
-            )
           case .data:
             DensityDataTabView(store: store, dataset: dataset, analyzedRows: analyzedRows)
           }

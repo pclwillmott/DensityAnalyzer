@@ -28,6 +28,9 @@
 //   24/12/2026  Paul Willmott - StepWedgePDFExporter.swift created
 //   27/12/2026  Paul Willmott - Widened Shutter column for reciprocity values,
 //                               highlighted clamped steps & 2-space indentation
+//   28/12/2026  Paul Willmott - Simplified title to Step-Wedge Cheat Sheet,
+//                               placed Date on separate line above Lens, and
+//                               replaced Notes column with Shot checkbox column
 // -----------------------------------------------------------------------------
 
 import AppKit
@@ -38,9 +41,10 @@ enum StepWedgePDFExporter {
   @MainActor
   static func printSheet(
     steps: [ExposureStep],
-    metadata: RollMetadata,
+    filmStock: String,
+    boxISO: Int,
     lensName: String,
-    title: String = "35mm / Medium Format Step-Wedge Cheat Sheet"
+    title: String = "Step-Wedge Cheat Sheet"
   ) {
     let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
     printInfo.paperSize = NSSize(width: 612, height: 792)
@@ -51,7 +55,13 @@ enum StepWedgePDFExporter {
     printInfo.horizontalPagination = .fit
     printInfo.verticalPagination = .fit
 
-    let printableView = PrintableSheetView(steps: steps, metadata: metadata, lensName: lensName, title: title)
+    let printableView = PrintableSheetView(
+      steps: steps,
+      filmStock: filmStock,
+      boxISO: boxISO,
+      lensName: lensName,
+      title: title
+    )
     let operation = NSPrintOperation(view: printableView, printInfo: printInfo)
     operation.showsPrintPanel = true
     operation.showsProgressPanel = true
@@ -67,50 +77,48 @@ enum StepWedgePDFExporter {
     in context: CGContext,
     pageRect: CGRect,
     steps: [ExposureStep],
-    metadata: RollMetadata,
+    filmStock: String,
+    boxISO: Int,
     lensName: String,
     title: String
   ) {
     let margin: CGFloat = 48
     let contentWidth = pageRect.width - (margin * 2)
-    var y: CGFloat = 40
+    var y: CGFloat = 42
 
     let titleAttrs: [NSAttributedString.Key: Any] = [
-      .font: NSFont.boldSystemFont(ofSize: 15),
+      .font: NSFont.boldSystemFont(ofSize: 16),
       .foregroundColor: NSColor.black
     ]
     title.draw(at: CGPoint(x: margin, y: y), withAttributes: titleAttrs)
-    y += 20
+    y += 22
 
     let subAttrs: [NSAttributedString.Key: Any] = [
       .font: NSFont.systemFont(ofSize: 9.5, weight: .medium),
       .foregroundColor: NSColor.darkGray
     ]
 
-    let line1 = lensName.isEmpty
-      ? "Date: \(metadata.formattedDate)"
-      : "Lens: \(lensName)  •  Date: \(metadata.formattedDate)"
-    line1.draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
+    let dateStr = Calendar.current.startOfDay(for: Date.now).formatted(date: .abbreviated, time: .omitted)
+    "Date: \(dateStr)".draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
     y += 14
 
-    metadata.formattedSummary.draw(
-      in: CGRect(x: margin, y: y, width: contentWidth, height: 14),
-      withAttributes: subAttrs
-    )
-    y += 14
+    if !lensName.isEmpty {
+      "Lens: \(lensName)".draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
+      y += 14
+    }
 
-    "Agitation: \(metadata.agitation.fullDescription)".draw(
-      in: CGRect(x: margin, y: y, width: contentWidth, height: 14),
-      withAttributes: subAttrs
-    )
+    let filmLine = filmStock.isEmpty
+      ? "Box ISO \(boxISO)"
+      : "Film: \(filmStock) (ISO \(boxISO))"
+    filmLine.draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
     y += 22
 
-    let colFrame:    (x: CGFloat, w: CGFloat) = (margin,       40)
-    let colZone:     (x: CGFloat, w: CGFloat) = (margin + 44,  98)
-    let colAperture: (x: CGFloat, w: CGFloat) = (margin + 146, 52)
-    let colShutter:  (x: CGFloat, w: CGFloat) = (margin + 202, 92)
-    let colNotes:    (x: CGFloat, w: CGFloat) = (margin + 298, 160)
-    let colDensity:  (x: CGFloat, w: CGFloat) = (margin + 462, 54)
+    let colFrame:    (x: CGFloat, w: CGFloat) = (margin,       46)
+    let colZone:     (x: CGFloat, w: CGFloat) = (margin + 54,  112)
+    let colAperture: (x: CGFloat, w: CGFloat) = (margin + 174, 62)
+    let colShutter:  (x: CGFloat, w: CGFloat) = (margin + 244, 118)
+    let colShot:     (x: CGFloat, w: CGFloat) = (margin + 370, 52)
+    let colDensity:  (x: CGFloat, w: CGFloat) = (margin + 434, 82)
 
     let headerAttrs: [NSAttributedString.Key: Any] = [
       .font: NSFont.monospacedSystemFont(ofSize: 8.5, weight: .bold),
@@ -122,7 +130,7 @@ enum StepWedgePDFExporter {
       ("EV / ZONE", colZone),
       ("APERTURE", colAperture),
       ("SHUTTER", colShutter),
-      ("NOTES", colNotes),
+      ("SHOT", colShot),
       ("DENSITY", colDensity)
     ]
 
@@ -141,7 +149,7 @@ enum StepWedgePDFExporter {
     let truncatingStyle = NSMutableParagraphStyle()
     truncatingStyle.lineBreakMode = .byTruncatingTail
 
-    let rowSpacing: CGFloat = steps.count > 14 ? 17.5 : 22.0
+    let rowSpacing: CGFloat = steps.count > 14 ? 18.5 : 23.0
     let fontSize: CGFloat = steps.count > 14 ? 8.5 : 9.5
 
     for step in steps {
@@ -150,12 +158,6 @@ enum StepWedgePDFExporter {
 
       let monoAttrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: isZoneV ? .bold : .regular),
-        .foregroundColor: textColor,
-        .paragraphStyle: truncatingStyle
-      ]
-
-      let noteAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: fontSize, weight: isZoneV ? .semibold : .regular),
         .foregroundColor: textColor,
         .paragraphStyle: truncatingStyle
       ]
@@ -169,8 +171,19 @@ enum StepWedgePDFExporter {
       step.evDisplay.draw(in: CGRect(x: colZone.x, y: y, width: colZone.w, height: 15), withAttributes: monoAttrs)
       step.aperture.draw(in: CGRect(x: colAperture.x, y: y, width: colAperture.w, height: 15), withAttributes: monoAttrs)
       step.shutterSpeed.draw(in: CGRect(x: colShutter.x, y: y, width: colShutter.w, height: 15), withAttributes: monoAttrs)
-      step.note.draw(in: CGRect(x: colNotes.x, y: y, width: colNotes.w, height: 15), withAttributes: noteAttrs)
-      "________".draw(in: CGRect(x: colDensity.x, y: y, width: colDensity.w, height: 15), withAttributes: monoAttrs)
+
+      let boxSize: CGFloat = steps.count > 14 ? 9.5 : 10.5
+      let checkRect = CGRect(
+        x: colShot.x + 8,
+        y: y + 0.5,
+        width: boxSize,
+        height: boxSize
+      )
+      context.setStrokeColor(NSColor.black.cgColor)
+      context.setLineWidth(0.9)
+      context.stroke(checkRect)
+
+      "__________".draw(in: CGRect(x: colDensity.x, y: y, width: colDensity.w, height: 15), withAttributes: monoAttrs)
 
       y += rowSpacing
     }
@@ -179,13 +192,15 @@ enum StepWedgePDFExporter {
 
 private final class PrintableSheetView: NSView {
   let steps: [ExposureStep]
-  let metadata: RollMetadata
+  let filmStock: String
+  let boxISO: Int
   let lensName: String
   let title: String
 
-  init(steps: [ExposureStep], metadata: RollMetadata, lensName: String, title: String) {
+  init(steps: [ExposureStep], filmStock: String, boxISO: Int, lensName: String, title: String) {
     self.steps = steps
-    self.metadata = metadata
+    self.filmStock = filmStock
+    self.boxISO = boxISO
     self.lensName = lensName
     self.title = title
     super.init(frame: NSRect(x: 0, y: 0, width: 612, height: 792))
@@ -198,6 +213,14 @@ private final class PrintableSheetView: NSView {
 
   override func draw(_ dirtyRect: NSRect) {
     guard let context = NSGraphicsContext.current?.cgContext else { return }
-    StepWedgePDFExporter.drawSheet(in: context, pageRect: bounds, steps: steps, metadata: metadata, lensName: lensName, title: title)
+    StepWedgePDFExporter.drawSheet(
+      in: context,
+      pageRect: bounds,
+      steps: steps,
+      filmStock: filmStock,
+      boxISO: boxISO,
+      lensName: lensName,
+      title: title
+    )
   }
 }

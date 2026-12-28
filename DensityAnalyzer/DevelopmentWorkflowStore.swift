@@ -30,6 +30,8 @@
 //                               fixer roll tracking
 //   27/12/2026  Paul Willmott - Passed configurable pourOutWarningSeconds into
 //                               built-in & custom workflow step builders
+//   28/12/2026  Paul Willmott - Removed "(Fresh)" from two-bath fixer Bath 2
+//                               title & removed two-bath roll counter methods
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -83,7 +85,6 @@ final class DevelopmentWorkflowStore {
       isBuiltIn: false,
       fixerPresetID: fixer.id,
       isTwoBathFixing: false,
-      twoBathRollCount: 0,
       syncDeveloperFromActiveDataset: true,
       defaultPourOutWarningSeconds: defaultPourOut,
       steps: Self.standardSteps(
@@ -117,16 +118,6 @@ final class DevelopmentWorkflowStore {
   func deleteWorkflow(_ id: UUID) {
     guard workflows.count > 1 else { return }
     workflows.removeAll { $0.id == id }
-  }
-
-  func incrementRollCount(for workflowID: UUID) {
-    guard let idx = workflows.firstIndex(where: { $0.id == workflowID }) else { return }
-    workflows[idx].twoBathRollCount += 1
-  }
-
-  func rotateTwoBathFixer(for workflowID: UUID) {
-    guard let idx = workflows.firstIndex(where: { $0.id == workflowID }) else { return }
-    workflows[idx].twoBathRollCount = 0
   }
 
   func resetToDefaults() {
@@ -245,7 +236,7 @@ final class DevelopmentWorkflowStore {
       list.append(WorkflowStep(
         id: UUID(),
         category: .fixerBath2,
-        customTitle: "\(fixer.name) — Bath 2 (Fresh)",
+        customTitle: "\(fixer.name) — Bath 2",
         durationSeconds: fixer.cubicTwoBathSecondsPerBath,
         tabularGrainDurationSeconds: fixer.tabularTwoBathSecondsPerBath,
         cadence: .ilfordStandard,
@@ -318,6 +309,7 @@ final class DevelopmentWorkflowStore {
 
     return list
   }
+
   static let defaultTemplates: [DevelopmentWorkflow] = {
     let ilfordRapid = FixerCatalog.preset(for: "ilford_rapid")
     let tf4 = FixerCatalog.preset(for: "tf4_alkaline_rapid")
@@ -329,7 +321,6 @@ final class DevelopmentWorkflowStore {
       isBuiltIn: true,
       fixerPresetID: ilfordRapid.id,
       isTwoBathFixing: false,
-      twoBathRollCount: 0,
       syncDeveloperFromActiveDataset: true,
       defaultPourOutWarningSeconds: 10,
       steps: standardSteps(
@@ -350,7 +341,6 @@ final class DevelopmentWorkflowStore {
       isBuiltIn: true,
       fixerPresetID: ilfordRapid.id,
       isTwoBathFixing: true,
-      twoBathRollCount: 0,
       syncDeveloperFromActiveDataset: true,
       defaultPourOutWarningSeconds: 10,
       steps: standardSteps(
@@ -371,7 +361,6 @@ final class DevelopmentWorkflowStore {
       isBuiltIn: true,
       fixerPresetID: tf4.id,
       isTwoBathFixing: false,
-      twoBathRollCount: 0,
       syncDeveloperFromActiveDataset: true,
       defaultPourOutWarningSeconds: 10,
       steps: standardSteps(
@@ -420,7 +409,6 @@ final class DevelopmentWorkflowStore {
       isBuiltIn: true,
       fixerPresetID: ilfordRapid.id,
       isTwoBathFixing: false,
-      twoBathRollCount: 0,
       syncDeveloperFromActiveDataset: false,
       defaultPourOutWarningSeconds: 10,
       steps: diafineSteps

@@ -29,6 +29,10 @@
 //                               B&W stages, emulsion-aware timing & dataset sync
 //   27/12/2026  Paul Willmott - Added configurable defaultPourOutWarningSeconds
 //                               on DevelopmentWorkflow for large-tank drains
+//   28/12/2026  Paul Willmott - Classified Fujifilm Acros II and Fomapan 200
+//                               as tabular/hybrid-grain emulsions; added
+//                               StepAgitationCadence.fullDescription; removed
+//                               twoBathRollCount from DevelopmentWorkflow
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -39,7 +43,9 @@ enum EmulsionGrainType: String, Codable {
 
   static func classify(filmStock: String) -> EmulsionGrainType {
     let lower = filmStock.lowercased()
-    if lower.contains("t-max") || lower.contains("tmax") || lower.contains("p3200") || lower.contains("delta") {
+    if lower.contains("t-max") || lower.contains("tmax") || lower.contains("p3200")
+      || lower.contains("delta") || lower.contains("acros")
+      || lower.contains("fomapan 200") || lower.contains("foma 200") {
       return .tabularGrain
     }
     return .conventional
@@ -111,7 +117,7 @@ enum WorkflowStepCategory: String, CaseIterable, Identifiable, Codable {
   var defaultNote: String {
     switch self {
     case .preSoak:
-      return "Temper tank to solution temperature. (Note: Ilford recommends omitting pre-soak on Ilford films.)"
+      return "Temper tank to solution temperature. (Note: Ilford recommends omitting pre-soak on Ilford/Kentmere films.)"
     case .developerBathA:
       return "Synced from active dataset parameters."
     case .developerBathB:
@@ -154,6 +160,35 @@ enum StepAgitationCadence: String, CaseIterable, Identifiable, Codable {
   case gentleSwirlNoInversion = "Gentle Swirl Only (No Inversion)"
 
   var id: String { rawValue }
+
+  var fullDescription: String {
+    switch self {
+    case .continuous:
+      return "Continuous Inversion — Constant gentle inversion throughout the stage"
+    case .initialContinuousThenRest:
+      return "30s Initial, Then Rest — 30 seconds continuous gentle agitation at start, then rest"
+    case .ilfordStandard:
+      return "Ilford Standard — 4 inversions in 10s at start, then 4 inversions in 10s every minute thereafter"
+    case .kodakStandard:
+      return "Kodak Standard — 5 inversions in 5s at start, then 5 inversions in 5s every 30 seconds thereafter"
+    case .kodakTMax:
+      return "Kodak T-Max — 7 inversions in 5s at start, then 5 inversions in 5s every 30 seconds thereafter"
+    case .gentleEveryMinute:
+      return "Gentle — 1 gentle inversion in 5s at start, then 1 gentle inversion in 5s every minute thereafter"
+    case .semiStand:
+      return "Semi-Stand — 30s gentle agitation at start, then 1 gentle inversion at the halfway mark"
+    case .modifiedIlfordWashStage1:
+      return "Modified Ilford Wash Stage 1 — 5 inversions before a 5-minute undisturbed diffusion stand"
+    case .modifiedIlfordWashStage2:
+      return "Modified Ilford Wash Stage 2 — 10 inversions before a 5-minute undisturbed diffusion stand"
+    case .modifiedIlfordWashStage3:
+      return "Modified Ilford Wash Stage 3 — 20 inversions before a 5-minute undisturbed diffusion stand"
+    case .runningWater:
+      return "Running Water Flow — Maintain a steady, tempered water exchange throughout"
+    case .gentleSwirlNoInversion:
+      return "Gentle Swirl Only — Swirl reel gently; do not invert tank to avoid foaming"
+    }
+  }
 
   var isModifiedIlfordWashStage: Bool {
     self == .modifiedIlfordWashStage1 ||
@@ -202,7 +237,6 @@ struct DevelopmentWorkflow: Identifiable, Codable, Equatable {
   var isBuiltIn: Bool
   var fixerPresetID: String
   var isTwoBathFixing: Bool
-  var twoBathRollCount: Int
   var syncDeveloperFromActiveDataset: Bool
   var defaultPourOutWarningSeconds: Int
   var steps: [WorkflowStep]

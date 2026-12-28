@@ -1,5 +1,5 @@
 // -----------------------------------------------------------------------------
-// CameraExposureTabView.swift
+// CreateStepWedgeView.swift
 // DensityAnalyzer
 //
 // Copyright © 2026 Paul C. L. Willmott. All rights reserved.
@@ -25,41 +25,108 @@
 //
 // Revision History:
 //
-//   27/12/2026  Paul Willmott - CameraExposureTabView.swift extracted from
-//                               ContentView.swift & formatted with 2-space indent
-//   27/12/2026  Paul Willmott - Compact schedule Grid card & reciprocity-adjusted
-//                               shutter display
+//   28/12/2026  Paul Willmott - CreateStepWedgeView.swift created as standalone
+//                               Tools window replacing CameraExposureTabView;
+//                               removed Notes column from schedule grid
 // -----------------------------------------------------------------------------
 
 import SwiftUI
 import AppKit
 
-struct CameraExposureTabView: View {
-  @Bindable var store: ProjectStore
+private struct StepWedgeToolState: Codable {
+  var wedgeMode: WedgeStepMode
+  var filmStock: String
+  var exposureSettings: CameraExposureSettings
+
+  private static let storageKey = "com.densityanalyzer.stepWedgeTool.v1"
+
+  static func load() -> StepWedgeToolState {
+    if let data = UserDefaults.standard.data(forKey: storageKey),
+       let decoded = try? JSONDecoder().decode(StepWedgeToolState.self, from: data) {
+      return decoded
+    }
+    return StepWedgeToolState(
+      wedgeMode: .elevenStep,
+      filmStock: "Ilford FP4 Plus 125",
+      exposureSettings: .default
+    )
+  }
+
+  func save() {
+    if let encoded = try? JSONEncoder().encode(self) {
+      UserDefaults.standard.set(encoded, forKey: Self.storageKey)
+    }
+  }
+}
+
+struct CreateStepWedgeView: View {
   @Bindable var lensStore: LensLibraryStore
-  let dataset: DensityDataset
-  let resolvedSettings: CameraExposureSettings
+
+  @State private var wedgeMode: WedgeStepMode = .elevenStep
+  @State private var filmStock: String = "Ilford FP4 Plus 125"
+  @State private var settings: CameraExposureSettings = .default
+  @State private var hasLoaded: Bool = false
+
+  private var resolvedSettings: CameraExposureSettings {
+    var resolved = settings
+    if let liveLens = lensStore.lenses.first(where: { $0.id == resolved.lensID }) {
+      resolved.apply(lens: liveLens, wedgeMode: wedgeMode)
+    }
+    return resolved
+  }
+
+  private var selectedFilmPreset: FilmStockPreset {
+    FilmStockPreset.catalog.first(where: { $0.name == filmStock })
+      ?? FilmStockPreset.catalog.first(where: { $0.name == "Ilford FP4 Plus 125" })
+      ?? FilmStockPreset.catalog[0]
+  }
 
   var body: some View {
     let activeLens = resolvedSettings.effectiveLensProfile
-    let availableStops = activeLens.availableApertures(allowHalfStops: dataset.wedgeMode == .twentyOneStep)
+    let availableStops = activeLens.availableApertures(allowHalfStops: wedgeMode == .twentyOneStep)
     let validShutters = resolvedSettings.validShutters
     let exposureSteps = StepWedgeCalculator.generate(
-      wedgeMode: dataset.wedgeMode,
+      wedgeMode: wedgeMode,
       settings: resolvedSettings,
-      filmStock: dataset.metadata.filmStock
+      filmStock: filmStock
     )
 
     VStack(spacing: 0) {
       Form {
+        Section("Step Wedge & Film") {
+          Picker("Step Wedge", selection: Binding(
+            get: { wedgeMode },
+            set: { newMode in
+              wedgeMode = newMode
+              settings.clampMeteredAperture(for: newMode)
+              persistState()
+            }
+          )) {
+            ForEach(WedgeStepMode.allCases) { mode in
+              Text(mode.rawValue).tag(mode)
+            }
+          }
+
+          Picker("Film Stock", selection: Binding(
+            get: { selectedFilmPreset.name },
+            set: { newStock in
+              filmStock = newStock
+              persistState()
+            }
+          )) {
+            ForEach(FilmStockPreset.catalog) { preset in
+              Text("\(preset.name) (ISO \(preset.boxISO))").tag(preset.name)
+            }
+          }
+        }
+
         Section("Camera & Lens") {
           Picker("Lens Profile", selection: Binding(
             get: { activeLens.id },
             set: { newID in
               if let chosen = lensStore.lenses.first(where: { $0.id == newID }) {
-                store.updateActiveDataset {
-                  $0.exposureSettings.apply(lens: chosen, wedgeMode: dataset.wedgeMode)
-                }
+                settings.apply(lens: chosen, wedgeMode: wedgeMode)
+                persistState()
               }
             }
           )) {
@@ -80,7 +147,8 @@ struct CameraExposureTabView: View {
                 : (availableStops.first ?? .f8)
             },
             set: { val in
-              store.updateActiveDataset { $0.exposureSettings.meteredAperture = val }
+              settings.meteredAperture = val
+              persistState()
             }
           )) {
             ForEach(availableStops) { stop in
@@ -95,7 +163,8 @@ struct CameraExposureTabView: View {
                 : (validShutters.last ?? .s1_30)
             },
             set: { val in
-              store.updateActiveDataset { $0.exposureSettings.meteredShutter = val }
+              settings.meteredShutter = val
+              persistState()
             }
           )) {
             ForEach(validShutters) { speed in
@@ -103,17 +172,15 @@ struct CameraExposureTabView: View {
             }
           }
         }
-
         Section("Test Shutter Limits & Blank Frames") {
           Picker("Slowest Allowed Shutter", selection: Binding(
             get: { resolvedSettings.slowestShutter },
             set: { newSlow in
-              store.updateActiveDataset { ds in
-                ds.exposureSettings.slowestShutter = newSlow
-                if ds.exposureSettings.fastestShutter.rawValue < newSlow.rawValue {
-                  ds.exposureSettings.fastestShutter = newSlow
-                }
+              settings.slowestShutter = newSlow
+              if settings.fastestShutter.rawValue < newSlow.rawValue {
+                settings.fastestShutter = newSlow
               }
+              persistState()
             }
           )) {
             ForEach(ShutterSpeed.allCases) { speed in
@@ -124,12 +191,11 @@ struct CameraExposureTabView: View {
           Picker("Fastest Allowed Shutter", selection: Binding(
             get: { resolvedSettings.fastestShutter },
             set: { newFast in
-              store.updateActiveDataset { ds in
-                ds.exposureSettings.fastestShutter = newFast
-                if ds.exposureSettings.slowestShutter.rawValue > newFast.rawValue {
-                  ds.exposureSettings.slowestShutter = newFast
-                }
+              settings.fastestShutter = newFast
+              if settings.slowestShutter.rawValue > newFast.rawValue {
+                settings.slowestShutter = newFast
               }
+              persistState()
             }
           )) {
             ForEach(ShutterSpeed.allCases) { speed in
@@ -137,27 +203,30 @@ struct CameraExposureTabView: View {
             }
           }
 
-          LabeledContent("Base + Fog Blank Frames") {
-            HStack(spacing: 6) {
-              Text("\(resolvedSettings.blankFrames)")
-                .monospacedDigit()
-              Stepper("", value: Binding(
-                get: { resolvedSettings.blankFrames },
-                set: { val in store.updateActiveDataset { $0.exposureSettings.blankFrames = val } }
-              ), in: 0...4)
-              .labelsHidden()
+          Picker("Base + Fog Blank Frames", selection: Binding(
+            get: { min(10, max(0, resolvedSettings.blankFrames)) },
+            set: { val in
+              settings.blankFrames = val
+              persistState()
+            }
+          )) {
+            ForEach(0...10, id: \.self) { count in
+              if count == 0 {
+                Text("None").tag(0)
+              } else {
+                Text(count == 1 ? "1 frame" : "\(count) frames").tag(count)
+              }
             }
           }
         }
 
         Section("Step-Wedge Exposure Schedule") {
-          Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+          Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
             GridRow {
               Text("Frame")
               Text("EV / Zone")
               Text("Aperture")
               Text("Shutter")
-              Text("Notes")
                 .gridColumnAlignment(.leading)
             }
             .font(.caption.weight(.semibold))
@@ -183,11 +252,6 @@ struct CameraExposureTabView: View {
                 Text(step.shutterSpeed)
                   .font(.callout.monospacedDigit().weight(isZoneV ? .semibold : .regular))
                   .foregroundColor(step.isClamped ? .orange : .primary)
-
-                Text(step.note)
-                  .font(.caption)
-                  .foregroundColor(step.isClamped ? .orange : .secondary)
-                  .lineLimit(1)
               }
 
               if index < exposureSteps.count - 1 {
@@ -204,16 +268,40 @@ struct CameraExposureTabView: View {
 
       Divider()
 
-      HStack(spacing: 8) {
-        Text("\(exposureSteps.count) exposures")
-          .font(.caption)
-          .foregroundColor(.secondary)
-
+      HStack {
         Spacer()
+
+        Button("Print Step Wedge…") {
+          StepWedgePDFExporter.printSheet(
+            steps: exposureSteps,
+            filmStock: selectedFilmPreset.name,
+            boxISO: selectedFilmPreset.boxISO,
+            lensName: resolvedSettings.lensName
+          )
+        }
+        .buttonStyle(.borderedProminent)
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 6)
-      .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+      .padding(.horizontal, 14)
+      .padding(.vertical, 10)
+      .background(Color(NSColor.controlBackgroundColor))
     }
+    .frame(minWidth: 540, idealWidth: 580, minHeight: 720, idealHeight: 760)
+    .onAppear {
+      if !hasLoaded {
+        let saved = StepWedgeToolState.load()
+        wedgeMode = saved.wedgeMode
+        filmStock = saved.filmStock
+        settings = saved.exposureSettings
+        hasLoaded = true
+      }
+    }
+  }
+
+  private func persistState() {
+    StepWedgeToolState(
+      wedgeMode: wedgeMode,
+      filmStock: filmStock,
+      exposureSettings: settings
+    ).save()
   }
 }

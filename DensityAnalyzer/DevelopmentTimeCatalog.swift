@@ -28,6 +28,9 @@
 //   27/12/2026  Paul Willmott - DevelopmentTimeCatalog.swift created with 20°C
 //                               datasheet baselines, Arrhenius k scaling, and
 //                               datasheet contradiction diagnostics
+//   28/12/2026  Paul Willmott - Added Fujifilm Acros II, Fomapan 100/200/400,
+//                               ADOX CHS 100 II/HR-50, Rollei RPX/Retro/
+//                               Superpan, and Bergger Pancro 400 baselines
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -35,6 +38,7 @@ import Foundation
 enum DevTimeSource: String {
   case ilfordDatasheet = "Ilford Datasheet"
   case kodakDatasheet = "Kodak Datasheet"
+  case manufacturerDatasheet = "Manufacturer Datasheet"
   case communityConsensus = "Community Consensus"
 }
 
@@ -150,7 +154,6 @@ enum DevelopmentTimeCatalog {
       return 0.0862 // Ilford / 9% per °C general MQ & phenidone-hydroquinone baseline
     }
   }
-
   private static func adjustForEI(
     baseMinutes: Double,
     filmKey: String,
@@ -194,14 +197,14 @@ enum DevelopmentTimeCatalog {
 
   private static func nominalBoxISO(for filmKey: String) -> Int {
     switch filmKey {
-    case "panf50": return 50
-    case "ortho80": return 80
-    case "delta100", "kentmere100", "tmax100", "ektapan100": return 100
+    case "panf50", "adox_hr50": return 50
+    case "ortho80", "rollei_retro80s": return 80
+    case "delta100", "kentmere100", "tmax100", "ektapan100", "acros2", "foma100", "adox_chs100", "rollei_rpx100": return 100
     case "fp4": return 125
-    case "sfx200", "kentmere200": return 200
+    case "sfx200", "kentmere200", "foma200", "rollei_superpan200": return 200
     case "doublex": return 250
     case "trix320": return 320
-    case "delta400", "hp5", "kentmere400", "trix400", "tmax400": return 400
+    case "delta400", "hp5", "kentmere400", "trix400", "tmax400", "foma400", "rollei_rpx400", "rollei_retro400s", "bergger_pancro400": return 400
     case "delta3200", "tmaxp3200": return 3200
     default: return 125
     }
@@ -227,6 +230,18 @@ enum DevelopmentTimeCatalog {
     if lower.contains("tri-x") || lower.contains("trix") { return "trix400" }
     if lower.contains("p3200") { return "tmaxp3200" }
     if lower.contains("t-max 400") || lower.contains("tmax 400") { return "tmax400" }
+    if lower.contains("acros") { return "acros2" }
+    if lower.contains("fomapan 100") || lower.contains("foma 100") { return "foma100" }
+    if lower.contains("fomapan 200") || lower.contains("foma 200") { return "foma200" }
+    if lower.contains("fomapan 400") || lower.contains("foma 400") { return "foma400" }
+    if lower.contains("chs 100") { return "adox_chs100" }
+    if lower.contains("hr-50") || lower.contains("hr50") { return "adox_hr50" }
+    if lower.contains("rpx 100") { return "rollei_rpx100" }
+    if lower.contains("rpx 400") { return "rollei_rpx400" }
+    if lower.contains("retro 80") { return "rollei_retro80s" }
+    if lower.contains("retro 400") { return "rollei_retro400s" }
+    if lower.contains("superpan") { return "rollei_superpan200" }
+    if lower.contains("bergger") || lower.contains("pancro") { return "bergger_pancro400" }
     return "unknown"
   }
 
@@ -273,9 +288,14 @@ enum DevelopmentTimeCatalog {
     if ilfordFamilyKeys.contains(filmKey) {
       return lookupIlfordFamily(filmKey: filmKey, devKey: devKey)
     }
-    return lookupKodakFamily(filmKey: filmKey, devKey: devKey)
+    let kodakFamilyKeys = [
+      "tmax100", "ektapan100", "doublex", "trix320", "trix400", "tmax400", "tmaxp3200"
+    ]
+    if kodakFamilyKeys.contains(filmKey) {
+      return lookupKodakFamily(filmKey: filmKey, devKey: devKey)
+    }
+    return lookupIndependentFamily(filmKey: filmKey, devKey: devKey)
   }
-
   private static func lookupIlfordFamily(filmKey: String, devKey: String) -> BaselineEntry? {
     let baseID11Stock: Double
     switch filmKey {
@@ -389,11 +409,8 @@ enum DevelopmentTimeCatalog {
       return nil
     }
   }
-
   private static func lookupKodakFamily(filmKey: String, devKey: String) -> BaselineEntry? {
-    // Specific published Kodak Datasheet values (F-4016, F-4017, F-10, H-1-5222)
     switch (filmKey, devKey) {
-    // Kodak Tri-X 400 (F-4017 post-2002 coating vs legacy/Ilford contradiction)
     case ("trix400", "d76_stock"):
       return BaselineEntry(
         baseMinutes20C: 6.75,
@@ -419,7 +436,6 @@ enum DevelopmentTimeCatalog {
     case ("trix400", "xtol_1_1"):
       return BaselineEntry(baseMinutes20C: 9.25, source: .kodakDatasheet, contradictionNote: nil)
 
-    // Kodak Tri-X 320 (F-4017 sheet/medium format)
     case ("trix320", "d76_stock"), ("trix320", "id11_stock"):
       return BaselineEntry(baseMinutes20C: 7.50, source: .kodakDatasheet, contradictionNote: nil)
     case ("trix320", "d76_1_1"), ("trix320", "id11_1_1"):
@@ -429,7 +445,6 @@ enum DevelopmentTimeCatalog {
     case ("trix320", "xtol_stock"):
       return BaselineEntry(baseMinutes20C: 7.75, source: .kodakDatasheet, contradictionNote: nil)
 
-    // Kodak T-Max 100 (F-4016)
     case ("tmax100", "d76_stock"), ("tmax100", "id11_stock"):
       return BaselineEntry(baseMinutes20C: 9.00, source: .kodakDatasheet, contradictionNote: nil)
     case ("tmax100", "d76_1_1"), ("tmax100", "id11_1_1"):
@@ -447,7 +462,6 @@ enum DevelopmentTimeCatalog {
     case ("tmax100", "tmax_dev"):
       return BaselineEntry(baseMinutes20C: 6.50, source: .kodakDatasheet, contradictionNote: nil)
 
-    // Kodak T-Max 400 (F-4016 — 2007+ reformulation vs legacy)
     case ("tmax400", "d76_stock"), ("tmax400", "id11_stock"):
       return BaselineEntry(baseMinutes20C: 7.75, source: .kodakDatasheet, contradictionNote: nil)
     case ("tmax400", "d76_1_1"), ("tmax400", "id11_1_1"):
@@ -465,7 +479,6 @@ enum DevelopmentTimeCatalog {
     case ("tmax400", "tmax_dev"):
       return BaselineEntry(baseMinutes20C: 6.00, source: .kodakDatasheet, contradictionNote: nil)
 
-    // Kodak T-Max P3200 (F-4001)
     case ("tmaxp3200", "tmax_dev"):
       return BaselineEntry(baseMinutes20C: 11.00, source: .kodakDatasheet, contradictionNote: nil)
     case ("tmaxp3200", "xtol_stock"):
@@ -473,7 +486,6 @@ enum DevelopmentTimeCatalog {
     case ("tmaxp3200", "d76_stock"), ("tmaxp3200", "id11_stock"):
       return BaselineEntry(baseMinutes20C: 12.50, source: .kodakDatasheet, contradictionNote: nil)
 
-    // Kodak Ektapan 100 (F-10) & Eastman Double-X 5222 (H-1-5222)
     case ("ektapan100", "d76_stock"), ("ektapan100", "id11_stock"):
       return BaselineEntry(baseMinutes20C: 10.00, source: .kodakDatasheet, contradictionNote: nil)
     case ("ektapan100", "hc110_b"):
@@ -488,78 +500,220 @@ enum DevelopmentTimeCatalog {
       return BaselineEntry(baseMinutes20C: 10.25, source: .communityConsensus, contradictionNote: nil)
 
     default:
-      return lookupKodakFallback(filmKey: filmKey, devKey: devKey)
+      return lookupGenericMultiplierFallback(filmKey: filmKey, devKey: devKey)
     }
   }
+  private static func lookupIndependentFamily(filmKey: String, devKey: String) -> BaselineEntry? {
+    switch (filmKey, devKey) {
+    // Fujifilm Neopan 100 Acros II (Fujifilm Datasheet)
+    case ("acros2", "d76_stock"):
+      return BaselineEntry(baseMinutes20C: 7.25, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("acros2", "id11_stock"):
+      return BaselineEntry(baseMinutes20C: 6.75, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("acros2", "d76_1_1"), ("acros2", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 10.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("acros2", "xtol_stock"):
+      return BaselineEntry(baseMinutes20C: 6.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("acros2", "xtol_1_1"):
+      return BaselineEntry(baseMinutes20C: 9.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("acros2", "hc110_b"):
+      return BaselineEntry(baseMinutes20C: 5.50, source: .communityConsensus, contradictionNote: nil)
+    case ("acros2", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 13.50, source: .communityConsensus, contradictionNote: nil)
 
-  private static func lookupKodakFallback(filmKey: String, devKey: String) -> BaselineEntry? {
-    let baseStock: Double
-    switch filmKey {
-    case "tmax100":    baseStock = 9.00
-    case "ektapan100": baseStock = 10.00
-    case "doublex":    baseStock = 7.00
-    case "trix320":    baseStock = 7.50
-    case "trix400":    baseStock = 6.75
-    case "tmax400":    baseStock = 7.75
-    case "tmaxp3200":  baseStock = 12.50
-    default:           return nil
+    // Fomapan 100 Classic (Foma Bohemia Datasheet)
+    case ("foma100", "d76_stock"), ("foma100", "id11_stock"):
+      return BaselineEntry(
+        baseMinutes20C: 6.50,
+        source: .manufacturerDatasheet,
+        contradictionNote: "Fomapan 100 often yields true EI ~64–80 in D-76/ID-11; rate at EI 80 for fuller shadow detail."
+      )
+    case ("foma100", "d76_1_1"), ("foma100", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 10.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma100", "xtol_stock"):
+      return BaselineEntry(baseMinutes20C: 6.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma100", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 9.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    // Fomapan 200 Creative (Foma Bohemia Datasheet)
+    case ("foma200", "d76_stock"), ("foma200", "id11_stock"):
+      return BaselineEntry(baseMinutes20C: 5.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma200", "d76_1_1"), ("foma200", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 8.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma200", "xtol_stock"):
+      return BaselineEntry(baseMinutes20C: 6.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma200", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 9.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    // Fomapan 400 Action (Foma Bohemia Datasheet)
+    case ("foma400", "d76_stock"), ("foma400", "id11_stock"):
+      return BaselineEntry(
+        baseMinutes20C: 7.50,
+        source: .manufacturerDatasheet,
+        contradictionNote: "Fomapan 400 achieves true EI ~250–320 in standard developers (EI 400 in Microphen/XTOL)."
+      )
+    case ("foma400", "d76_1_1"), ("foma400", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 11.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma400", "microphen_stock"):
+      return BaselineEntry(baseMinutes20C: 8.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("foma400", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 11.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    // ADOX CHS 100 II & HR-50 (ADOX Technical Data Sheets)
+    case ("adox_chs100", "d76_stock"):
+      return BaselineEntry(baseMinutes20C: 6.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("adox_chs100", "d76_1_1"):
+      return BaselineEntry(baseMinutes20C: 9.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("adox_chs100", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 7.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("adox_chs100", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 11.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    case ("adox_hr50", "d76_stock"), ("adox_hr50", "id11_stock"):
+      return BaselineEntry(
+        baseMinutes20C: 7.00,
+        source: .communityConsensus,
+        contradictionNote: "ADOX HR-50 is a high-contrast superpanchromatic emulsion; low-contrast developers (XTOL 1+1 / Adox HR-DEV) tame highlights."
+      )
+    case ("adox_hr50", "xtol_1_1"):
+      return BaselineEntry(baseMinutes20C: 10.50, source: .communityConsensus, contradictionNote: nil)
+
+    // Rollei RPX 100, RPX 400, Retro 80S, Retro 400S, Superpan 200
+    case ("rollei_rpx100", "d76_stock"), ("rollei_rpx100", "id11_stock"):
+      return BaselineEntry(baseMinutes20C: 8.50, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_rpx100", "d76_1_1"), ("rollei_rpx100", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 11.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_rpx100", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 14.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    case ("rollei_rpx400", "d76_stock"), ("rollei_rpx400", "id11_stock"):
+      return BaselineEntry(baseMinutes20C: 8.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_rpx400", "d76_1_1"), ("rollei_rpx400", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 14.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_rpx400", "xtol_stock"):
+      return BaselineEntry(baseMinutes20C: 9.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    case ("rollei_retro80s", "d76_stock"), ("rollei_retro80s", "id11_stock"):
+      return BaselineEntry(
+        baseMinutes20C: 9.00,
+        source: .communityConsensus,
+        contradictionNote: "Rollei Retro 80S has extended red sensitivity and steep contrast; rate at EI 50–64 for pictorial shadow detail."
+      )
+    case ("rollei_retro80s", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 12.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    case ("rollei_retro400s", "d76_stock"), ("rollei_retro400s", "id11_stock"):
+      return BaselineEntry(baseMinutes20C: 12.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_retro400s", "d76_1_1"), ("rollei_retro400s", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 16.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_retro400s", "xtol_stock"):
+      return BaselineEntry(baseMinutes20C: 11.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+    case ("rollei_superpan200", "d76_stock"), ("rollei_superpan200", "id11_stock"):
+      return BaselineEntry(baseMinutes20C: 10.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_superpan200", "d76_1_1"), ("rollei_superpan200", "id11_1_1"):
+      return BaselineEntry(baseMinutes20C: 14.00, source: .manufacturerDatasheet, contradictionNote: nil)
+    case ("rollei_superpan200", "rodinal_1_50"):
+      return BaselineEntry(baseMinutes20C: 13.00, source: .manufacturerDatasheet, contradictionNote: nil)
+      // Bergger Pancro 400 (Bergger Technical Data Sheet)
+      case ("bergger_pancro400", "d76_stock"), ("bergger_pancro400", "id11_stock"):
+        return BaselineEntry(
+          baseMinutes20C: 9.00,
+          source: .manufacturerDatasheet,
+          contradictionNote: "Bergger Pancro 400 dual-emulsion requires thorough fixing and washing; datasheet lists 9:00 in D-76 Stock, 17:00 in 1+1."
+        )
+      case ("bergger_pancro400", "d76_1_1"), ("bergger_pancro400", "id11_1_1"):
+        return BaselineEntry(baseMinutes20C: 17.00, source: .manufacturerDatasheet, contradictionNote: nil)
+      case ("bergger_pancro400", "xtol_stock"):
+        return BaselineEntry(baseMinutes20C: 10.50, source: .manufacturerDatasheet, contradictionNote: nil)
+      case ("bergger_pancro400", "rodinal_1_50"):
+        return BaselineEntry(baseMinutes20C: 16.00, source: .manufacturerDatasheet, contradictionNote: nil)
+
+      default:
+        return lookupGenericMultiplierFallback(filmKey: filmKey, devKey: devKey)
+      }
     }
 
-    switch devKey {
-    case "id11_stock", "d76_stock":
-      return BaselineEntry(baseMinutes20C: baseStock, source: .communityConsensus, contradictionNote: nil)
-    case "id11_1_1", "d76_1_1":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
-    case "id11_1_3", "d76_1_3":
-      return BaselineEntry(baseMinutes20C: baseStock * 2.00, source: .communityConsensus, contradictionNote: nil)
-    case "ddx_1_4":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.10, source: .communityConsensus, contradictionNote: nil)
-    case "lc29_1_19":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.90, source: .communityConsensus, contradictionNote: nil)
-    case "lc29_1_29":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
-    case "microphen_stock":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.95, source: .communityConsensus, contradictionNote: nil)
-    case "microphen_1_1":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.40, source: .communityConsensus, contradictionNote: nil)
-    case "perceptol_stock":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
-    case "perceptol_1_1":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.65, source: .communityConsensus, contradictionNote: nil)
-    case "perceptol_1_3":
-      return BaselineEntry(baseMinutes20C: baseStock * 2.30, source: .communityConsensus, contradictionNote: nil)
-    case "ilfosol3_1_9":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.80, source: .communityConsensus, contradictionNote: nil)
-    case "ilfosol3_1_14":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.25, source: .communityConsensus, contradictionNote: nil)
-    case "xtol_stock":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.95, source: .communityConsensus, contradictionNote: nil)
-    case "xtol_1_1":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.30, source: .communityConsensus, contradictionNote: nil)
-    case "hc110_a":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.45, source: .communityConsensus, contradictionNote: nil)
-    case "hc110_b":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.80, source: .communityConsensus, contradictionNote: nil)
-    case "hc110_e":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.20, source: .communityConsensus, contradictionNote: nil)
-    case "hc110_h":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.60, source: .communityConsensus, contradictionNote: nil)
-    case "tmax_dev":
-      return BaselineEntry(baseMinutes20C: baseStock * 0.85, source: .communityConsensus, contradictionNote: nil)
-    case "microdol_stock":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.30, source: .communityConsensus, contradictionNote: nil)
-    case "microdol_1_3":
-      return BaselineEntry(baseMinutes20C: baseStock * 2.10, source: .communityConsensus, contradictionNote: nil)
-    case "rodinal_1_25":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.05, source: .communityConsensus, contradictionNote: nil)
-    case "rodinal_1_50":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.75, source: .communityConsensus, contradictionNote: nil)
-    case "rodinal_1_100":
-      return BaselineEntry(baseMinutes20C: baseStock * 2.50, source: .communityConsensus, contradictionNote: nil)
-    case "pmk":
-      return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
-    default:
-      return nil
+    private static func lookupGenericMultiplierFallback(filmKey: String, devKey: String) -> BaselineEntry? {
+      let baseStock: Double
+      switch filmKey {
+      case "tmax100":           baseStock = 9.00
+      case "ektapan100":        baseStock = 10.00
+      case "doublex":           baseStock = 7.00
+      case "trix320":           baseStock = 7.50
+      case "trix400":           baseStock = 6.75
+      case "tmax400":           baseStock = 7.75
+      case "tmaxp3200":         baseStock = 12.50
+      case "acros2":            baseStock = 7.25
+      case "foma100":           baseStock = 6.50
+      case "foma200":           baseStock = 5.50
+      case "foma400":           baseStock = 7.50
+      case "adox_chs100":       baseStock = 6.50
+      case "adox_hr50":         baseStock = 7.00
+      case "rollei_rpx100":     baseStock = 8.50
+      case "rollei_rpx400":     baseStock = 8.00
+      case "rollei_retro80s":   baseStock = 9.00
+      case "rollei_retro400s":  baseStock = 12.00
+      case "rollei_superpan200": baseStock = 10.00
+      case "bergger_pancro400": baseStock = 9.00
+      default:                  return nil
+      }
+
+      switch devKey {
+      case "id11_stock", "d76_stock":
+        return BaselineEntry(baseMinutes20C: baseStock, source: .communityConsensus, contradictionNote: nil)
+      case "id11_1_1", "d76_1_1":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
+      case "id11_1_3", "d76_1_3":
+        return BaselineEntry(baseMinutes20C: baseStock * 2.00, source: .communityConsensus, contradictionNote: nil)
+      case "ddx_1_4":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.10, source: .communityConsensus, contradictionNote: nil)
+      case "lc29_1_19":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.90, source: .communityConsensus, contradictionNote: nil)
+      case "lc29_1_29":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
+      case "microphen_stock":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.95, source: .communityConsensus, contradictionNote: nil)
+      case "microphen_1_1":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.40, source: .communityConsensus, contradictionNote: nil)
+      case "perceptol_stock":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
+      case "perceptol_1_1":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.65, source: .communityConsensus, contradictionNote: nil)
+      case "perceptol_1_3":
+        return BaselineEntry(baseMinutes20C: baseStock * 2.30, source: .communityConsensus, contradictionNote: nil)
+      case "ilfosol3_1_9":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.80, source: .communityConsensus, contradictionNote: nil)
+      case "ilfosol3_1_14":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.25, source: .communityConsensus, contradictionNote: nil)
+      case "xtol_stock":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.95, source: .communityConsensus, contradictionNote: nil)
+      case "xtol_1_1":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.30, source: .communityConsensus, contradictionNote: nil)
+      case "hc110_a":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.45, source: .communityConsensus, contradictionNote: nil)
+      case "hc110_b":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.80, source: .communityConsensus, contradictionNote: nil)
+      case "hc110_e":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.20, source: .communityConsensus, contradictionNote: nil)
+      case "hc110_h":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.60, source: .communityConsensus, contradictionNote: nil)
+      case "tmax_dev":
+        return BaselineEntry(baseMinutes20C: baseStock * 0.85, source: .communityConsensus, contradictionNote: nil)
+      case "microdol_stock":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.30, source: .communityConsensus, contradictionNote: nil)
+      case "microdol_1_3":
+        return BaselineEntry(baseMinutes20C: baseStock * 2.10, source: .communityConsensus, contradictionNote: nil)
+      case "rodinal_1_25":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.05, source: .communityConsensus, contradictionNote: nil)
+      case "rodinal_1_50":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.75, source: .communityConsensus, contradictionNote: nil)
+      case "rodinal_1_100":
+        return BaselineEntry(baseMinutes20C: baseStock * 2.50, source: .communityConsensus, contradictionNote: nil)
+      case "pmk":
+        return BaselineEntry(baseMinutes20C: baseStock * 1.35, source: .communityConsensus, contradictionNote: nil)
+      default:
+        return nil
+      }
     }
   }
-}
