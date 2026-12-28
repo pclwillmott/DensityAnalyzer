@@ -31,6 +31,11 @@
 //                               Assistant in Tools menu & Light Mode lock
 //   28/12/2026  Paul Willmott - Moved Step Wedge generator & print action to
 //                               standalone Tools -> Create Step Wedge window
+//   28/12/2026  Paul Willmott - Added New Film Workflow… (⇧⌘N), unified
+//                               .densityproj & .filmworkflow File menu & URL
+//                               handling, and Export Plotted Curve PDF… (⇧⌘E)
+//   28/12/2026  Paul Willmott - Wired File -> New Film Workflow… (⇧⌘N) to
+//                               store.beginNewFilmWorkflowFlow()
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -55,7 +60,6 @@ final class AppTerminationDelegate: NSObject, NSApplicationDelegate, NSWindowDel
 }
 
 struct AnalyzerDocumentState {
-  let isSensitometric: Bool
   let mode: WedgeStepMode
   let basePlusFog: String
   let rows: [ZoneDensityRow]
@@ -100,8 +104,9 @@ struct DensityAnalyzerApp: App {
           }
         }
         .onOpenURL { url in
-          if url.pathExtension.lowercased() == "densityproj" {
-            store.openProject(from: url)
+          let ext = url.pathExtension.lowercased()
+          if ext == "densityproj" || ext == "filmworkflow" {
+            store.openDocument(from: url)
           }
         }
     }
@@ -114,45 +119,57 @@ struct DensityAnalyzerApp: App {
       }
 
       CommandGroup(replacing: .newItem) {
-        Button("New Project…") {
+        Button("New Calibration Project…") {
           store.beginNewProjectFlow()
         }
         .keyboardShortcut("n", modifiers: .command)
 
-        Button("Open Project…") {
-          store.openProject()
+        Button("New Film Workflow…") {
+          store.beginNewFilmWorkflowFlow()
+        }
+        .keyboardShortcut("n", modifiers: [.command, .shift])
+
+        Button("Open…") {
+          store.openDocument()
         }
         .keyboardShortcut("o", modifiers: .command)
 
         Divider()
 
-        Button(store.project?.calibrationTask.isSensitometric == false ? "New Roll in Project" : "New Dataset in Project") {
-          store.addNewDataset()
+        if store.filmWorkflow != nil {
+          Button("New Temperature Profile") {
+            store.addTemperatureProfile()
+          }
+          .keyboardShortcut("t", modifiers: .command)
+        } else {
+          Button("New Dataset in Project") {
+            store.addNewDataset()
+          }
+          .keyboardShortcut("t", modifiers: .command)
+          .disabled(store.project == nil)
         }
-        .keyboardShortcut("t", modifiers: .command)
-        .disabled(store.project == nil)
       }
 
       CommandGroup(replacing: .saveItem) {
-        Button("Close Project") {
-          store.closeProject()
+        Button("Close") {
+          store.closeDocument()
         }
         .keyboardShortcut("w", modifiers: [.command, .shift])
-        .disabled(store.project == nil)
+        .disabled(!store.hasOpenDocument)
 
         Divider()
 
-        Button("Save Project") {
-          store.saveProject()
+        Button("Save") {
+          store.saveDocument()
         }
         .keyboardShortcut("s", modifiers: .command)
-        .disabled(store.project == nil)
+        .disabled(!store.hasOpenDocument)
 
-        Button("Save Project As…") {
-          store.saveProjectAs()
+        Button("Save As…") {
+          store.saveDocumentAs()
         }
         .keyboardShortcut("s", modifiers: [.command, .shift])
-        .disabled(store.project == nil)
+        .disabled(!store.hasOpenDocument)
 
         Divider()
 
@@ -160,7 +177,7 @@ struct DensityAnalyzerApp: App {
           store.importCSVAsDataset()
         }
         .keyboardShortcut("i", modifiers: [.command, .shift])
-        .disabled(store.project?.calibrationTask.isSensitometric == false)
+        .disabled(store.filmWorkflow != nil)
 
         Button("Export Active Dataset CSV…") {
           if let state = activeState {
@@ -173,7 +190,21 @@ struct DensityAnalyzerApp: App {
             )
           }
         }
-        .disabled(activeState?.isSensitometric != true)
+        .disabled(activeState == nil)
+
+        Button("Export Plotted Curve PDF…") {
+          if let state = activeState {
+            ReportPDFExporter.exportGraphPaperPDF(
+              rows: state.rows,
+              analysis: state.analysis,
+              metadata: state.metadata,
+              pinnedCurves: state.pinnedCurves,
+              blankOnly: false
+            )
+          }
+        }
+        .keyboardShortcut("e", modifiers: [.command, .shift])
+        .disabled(activeState == nil)
       }
       CommandGroup(replacing: .printItem) {
         Button("Print Plotted Sheet…") {
@@ -188,7 +219,7 @@ struct DensityAnalyzerApp: App {
           }
         }
         .keyboardShortcut("p", modifiers: .command)
-        .disabled(activeState?.isSensitometric != true)
+        .disabled(activeState == nil)
 
         Button("Print Blank Graph Paper…") {
           if let state = activeState {
@@ -202,13 +233,13 @@ struct DensityAnalyzerApp: App {
           }
         }
         .keyboardShortcut("p", modifiers: [.command, .option])
-        .disabled(activeState?.isSensitometric != true)
+        .disabled(activeState == nil)
       }
 
       CommandGroup(after: .toolbar) {
         Toggle("Show Graph Paper", isOn: $showGraphPaper)
           .keyboardShortcut("g", modifiers: [.command, .option])
-          .disabled(store.project?.calibrationTask.isSensitometric != true)
+          .disabled(store.project == nil)
       }
 
       CommandMenu("Tools") {
@@ -224,7 +255,7 @@ struct DensityAnalyzerApp: App {
         }
         .keyboardShortcut("d", modifiers: [.command, .shift])
 
-        Button("Development Workflow Assistant…") {
+        Button("Development Workflow Templates…") {
           openWindow(id: "workflow-editor")
         }
         .keyboardShortcut("d", modifiers: [.command, .option])
@@ -266,14 +297,16 @@ struct DensityAnalyzerApp: App {
     }
     .windowResizability(.contentSize)
 
-    Window("Development Workflow Assistant", id: "workflow-editor") {
+    Window("Development Workflow Templates", id: "workflow-editor") {
       DevelopmentWorkflowEditorView(workflowStore: workflowStore, projectStore: store)
     }
     .windowResizability(.contentSize)
 
     Window("Reciprocity Failure Cheat Sheet", id: "reciprocity") {
       ReciprocityCheatSheetView(
-        initialFilmStock: store.activeDataset?.metadata.filmStock ?? "Ilford FP4 Plus 125"
+        initialFilmStock: store.filmWorkflow?.filmStock
+          ?? store.activeDataset?.metadata.filmStock
+          ?? "Ilford FP4 Plus 125"
       )
     }
     .windowResizability(.contentSize)
@@ -286,10 +319,10 @@ struct DensityAnalyzerApp: App {
   }
 
   private var windowTitle: String {
-    guard let proj = store.project else {
+    guard let title = store.activeDocumentTitle else {
       return "Film Density & EI Analyzer"
     }
     let editedSuffix = store.hasUnsavedChanges ? " — Edited" : ""
-    return "\(proj.name)\(editedSuffix)"
+    return "\(title)\(editedSuffix)"
   }
 }

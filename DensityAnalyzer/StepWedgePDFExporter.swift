@@ -31,6 +31,8 @@
 //   28/12/2026  Paul Willmott - Simplified title to Step-Wedge Cheat Sheet,
 //                               placed Date on separate line above Lens, and
 //                               replaced Notes column with Shot checkbox column
+//   28/12/2026  Paul Willmott - Truncated long custom sheet titles cleanly to
+//                               fit page width
 // -----------------------------------------------------------------------------
 
 import AppKit
@@ -86,11 +88,14 @@ enum StepWedgePDFExporter {
     let contentWidth = pageRect.width - (margin * 2)
     var y: CGFloat = 42
 
+    let titleStyle = NSMutableParagraphStyle()
+    titleStyle.lineBreakMode = .byTruncatingTail
     let titleAttrs: [NSAttributedString.Key: Any] = [
       .font: NSFont.boldSystemFont(ofSize: 16),
-      .foregroundColor: NSColor.black
+      .foregroundColor: NSColor.black,
+      .paragraphStyle: titleStyle
     ]
-    title.draw(at: CGPoint(x: margin, y: y), withAttributes: titleAttrs)
+    title.draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 22), withAttributes: titleAttrs)
     y += 22
 
     let subAttrs: [NSAttributedString.Key: Any] = [
@@ -112,7 +117,6 @@ enum StepWedgePDFExporter {
       : "Film: \(filmStock) (ISO \(boxISO))"
     filmLine.draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
     y += 22
-
     let colFrame:    (x: CGFloat, w: CGFloat) = (margin,       46)
     let colZone:     (x: CGFloat, w: CGFloat) = (margin + 54,  112)
     let colAperture: (x: CGFloat, w: CGFloat) = (margin + 174, 62)

@@ -28,12 +28,15 @@
 //   28/12/2026  Paul Willmott - CreateStepWedgeView.swift created as standalone
 //                               Tools window replacing CameraExposureTabView;
 //                               removed Notes column from schedule grid
+//   28/12/2026  Paul Willmott - Added optional Batch / Sheet Label for batch
+//                               step-wedge printing & Manage Lenses… shortcut
 // -----------------------------------------------------------------------------
 
 import SwiftUI
 import AppKit
 
 private struct StepWedgeToolState: Codable {
+  var batchLabel: String = ""
   var wedgeMode: WedgeStepMode
   var filmStock: String
   var exposureSettings: CameraExposureSettings
@@ -46,6 +49,7 @@ private struct StepWedgeToolState: Codable {
       return decoded
     }
     return StepWedgeToolState(
+      batchLabel: "",
       wedgeMode: .elevenStep,
       filmStock: "Ilford FP4 Plus 125",
       exposureSettings: .default
@@ -61,7 +65,9 @@ private struct StepWedgeToolState: Codable {
 
 struct CreateStepWedgeView: View {
   @Bindable var lensStore: LensLibraryStore
+  @Environment(\.openSettings) private var openSettings
 
+  @State private var batchLabel: String = ""
   @State private var wedgeMode: WedgeStepMode = .elevenStep
   @State private var filmStock: String = "Ilford FP4 Plus 125"
   @State private var settings: CameraExposureSettings = .default
@@ -94,6 +100,14 @@ struct CreateStepWedgeView: View {
     VStack(spacing: 0) {
       Form {
         Section("Step Wedge & Film") {
+          TextField("Batch / Sheet Label", text: Binding(
+            get: { batchLabel },
+            set: { newLabel in
+              batchLabel = newLabel
+              persistState()
+            }
+          ), prompt: Text("Optional (e.g., Roll #3 or Holder A/B)"))
+
           Picker("Step Wedge", selection: Binding(
             get: { wedgeMode },
             set: { newMode in
@@ -136,6 +150,14 @@ struct CreateStepWedgeView: View {
             if !lensStore.lenses.contains(where: { $0.id == activeLens.id }) {
               Text(activeLens.name).tag(activeLens.id)
             }
+          }
+
+          HStack {
+            Spacer()
+            Button("Manage Lenses…") {
+              openSettings()
+            }
+            .controlSize(.small)
           }
         }
 
@@ -272,11 +294,16 @@ struct CreateStepWedgeView: View {
         Spacer()
 
         Button("Print Step Wedge…") {
+          let trimmedBatch = batchLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+          let sheetTitle = trimmedBatch.isEmpty
+            ? "Step-Wedge Cheat Sheet"
+            : "Step-Wedge Cheat Sheet — \(trimmedBatch)"
           StepWedgePDFExporter.printSheet(
             steps: exposureSteps,
             filmStock: selectedFilmPreset.name,
             boxISO: selectedFilmPreset.boxISO,
-            lensName: resolvedSettings.lensName
+            lensName: resolvedSettings.lensName,
+            title: sheetTitle
           )
         }
         .buttonStyle(.borderedProminent)
@@ -285,10 +312,11 @@ struct CreateStepWedgeView: View {
       .padding(.vertical, 10)
       .background(Color(NSColor.controlBackgroundColor))
     }
-    .frame(minWidth: 540, idealWidth: 580, minHeight: 720, idealHeight: 760)
+    .frame(minWidth: 540, idealWidth: 580, minHeight: 740, idealHeight: 790)
     .onAppear {
       if !hasLoaded {
         let saved = StepWedgeToolState.load()
+        batchLabel = saved.batchLabel
         wedgeMode = saved.wedgeMode
         filmStock = saved.filmStock
         settings = saved.exposureSettings
@@ -299,6 +327,7 @@ struct CreateStepWedgeView: View {
 
   private func persistState() {
     StepWedgeToolState(
+      batchLabel: batchLabel,
       wedgeMode: wedgeMode,
       filmStock: filmStock,
       exposureSettings: settings

@@ -28,6 +28,8 @@
 //   24/12/2026  Paul Willmott - ProjectModels.swift created
 //   27/12/2026  Paul Willmott - Added CalibrationTask, IlfordGBarTarget, fixed
 //                               empty parseMinutes & 2-space indentation
+//   28/12/2026  Paul Willmott - Added UserDefaultsTemplate.save(fromWorkflow:)
+//                               for .filmworkflow persistence
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -112,7 +114,7 @@ enum AgitationProtocol: String, CaseIterable, Identifiable, Codable {
     case .kodakStandard:
       return "Kodak Standard — 5 inversions in 5s every 30 seconds"
     case .kodakTMax:
-      return "Kodak T-Max — 7 inversions in 5s at start, then 5 inversions every 30 seconds thereafter"
+      return "Kodak T-Max — 7 inversions in 5s at start, then 5 inversions in 5s every 30 seconds thereafter"
     case .continuous:
       return "Continuous / Rotary — Constant gentle agitation throughout development"
     case .semiStand:
@@ -186,6 +188,21 @@ enum UserDefaultsTemplate {
       if !trimmedFog.isEmpty {
         current.basePlusFog = trimmedFog
       }
+    }
+    if let encoded = try? JSONEncoder().encode(current) {
+      UserDefaults.standard.set(encoded, forKey: storageKey)
+    }
+  }
+
+  static func save(fromWorkflow wf: FilmWorkflowDocument) {
+    var current = load()
+    current.filmStock = wf.filmStock
+    current.testedEI = wf.defaultEI
+    current.developer = wf.developer
+    if let active = wf.activeProfile {
+      current.devTime = active.devTime
+      current.temperatureC = active.temperatureC
+      current.agitation = active.agitation
     }
     if let encoded = try? JSONEncoder().encode(current) {
       UserDefaults.standard.set(encoded, forKey: storageKey)

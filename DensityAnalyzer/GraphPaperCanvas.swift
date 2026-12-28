@@ -28,6 +28,8 @@
 //   24/12/2026  Paul Willmott - GraphPaperCanvas.swift created
 //   27/12/2026  Paul Willmott - Added ISO 6 point m/n overlay for ISO Speed
 //                               task & converted to 2-space indentation
+//   28/12/2026  Paul Willmott - Shared overlayCurveColors palette with sidebar
+//                               & drew solid color swatch in overlay legend
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -84,6 +86,8 @@ struct GraphPaperCanvas: NSViewRepresentable {
 
 /// High-speed Curve Plotting Graph Paper renderer (caches static grid on screen, full vector on print/PDF)
 final class CurveGraphPaperNSView: NSView {
+  static let overlayPalette: [NSColor] = [.systemTeal, .systemPurple, .systemOrange]
+
   var rows: [ZoneDensityRow]
   var analysis: CurveAnalysisResult
   var metadata: RollMetadata
@@ -158,7 +162,6 @@ final class CurveGraphPaperNSView: NSView {
       drawPlottedCurveAndCI(in: ctx, gridRect: gridRect)
     }
   }
-
   private func renderStaticGridImage(size: CGSize, gridRect: CGRect) -> CGImage? {
     let scale: CGFloat = 2.0
     let w = max(1, Int(size.width * scale))
@@ -339,7 +342,6 @@ final class CurveGraphPaperNSView: NSView {
       topNum.draw(at: CGPoint(x: drawX, y: gridRect.minY - 12), withAttributes: axisAttrs)
     }
   }
-
   private func drawBottomScalesABCDE(in ctx: CGContext, gridRect: CGRect) {
     let rowHeight: CGFloat = 11.5
     let startY = gridRect.maxY + 2
@@ -430,16 +432,15 @@ final class CurveGraphPaperNSView: NSView {
     ctx.restoreGState()
 
     // 2. Overlaid Comparison Curves (Teal, Purple, Orange dashed lines + pure white legend boxes)
-    let overlayColors: [NSColor] = [.systemTeal, .systemPurple, .systemOrange]
     let maxLegendWidth = gridRect.width - 16
 
     for (cIdx, pinned) in pinnedCurves.enumerated() {
-      let color = overlayColors[cIdx % overlayColors.count].darkerColor
+      let color = Self.overlayPalette[cIdx % Self.overlayPalette.count].darkerColor
       let screenPts = pinned.points.map { toScreen($0) }
       guard !screenPts.isEmpty else { continue }
 
       ctx.saveGState()
-      ctx.setStrokeColor(color.withAlphaComponent(0.8).cgColor)
+      ctx.setStrokeColor(color.withAlphaComponent(0.85).cgColor)
       ctx.setLineWidth(1.5)
       ctx.setLineDash(phase: 0, lengths: [5.0, 3.0])
       for (i, pt) in screenPts.enumerated() {
@@ -457,16 +458,32 @@ final class CurveGraphPaperNSView: NSView {
         .font: NSFont.systemFont(ofSize: 6.2, weight: .medium),
         .foregroundColor: color
       ]
-      let legendText = "— \(pinned.label)" as NSString
+      let legendText = pinned.label as NSString
       let rawSize = legendText.size(withAttributes: legendAttrs)
-      let boxWidth = min(maxLegendWidth, ceil(rawSize.width) + 6)
+      let swatchWidth: CGFloat = 12
+      let boxWidth = min(maxLegendWidth, ceil(rawSize.width) + swatchWidth + 8)
       let boxHeight = ceil(rawSize.height) + 2
       let bgRect = CGRect(x: gridRect.minX + 7, y: legendY - 1, width: boxWidth, height: boxHeight)
 
       ctx.setFillColor(NSColor.white.cgColor)
       ctx.fill(bgRect)
 
-      let textRect = CGRect(x: gridRect.minX + 10, y: legendY, width: maxLegendWidth - 6, height: boxHeight)
+      ctx.saveGState()
+      ctx.setStrokeColor(color.cgColor)
+      ctx.setLineWidth(1.5)
+      ctx.setLineDash(phase: 0, lengths: [3.0, 2.0])
+      let lineY = legendY + rawSize.height * 0.5
+      ctx.move(to: CGPoint(x: gridRect.minX + 10, y: lineY))
+      ctx.addLine(to: CGPoint(x: gridRect.minX + 10 + swatchWidth, y: lineY))
+      ctx.strokePath()
+      ctx.restoreGState()
+
+      let textRect = CGRect(
+        x: gridRect.minX + 12 + swatchWidth,
+        y: legendY,
+        width: maxLegendWidth - swatchWidth - 8,
+        height: boxHeight
+      )
       legendText.draw(
         with: textRect,
         options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin],
@@ -615,3 +632,4 @@ private extension NSColor {
     usingColorSpace(.sRGB)?.blended(withFraction: 0.35, of: .black) ?? self
   }
 }
+

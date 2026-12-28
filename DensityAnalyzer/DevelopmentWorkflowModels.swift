@@ -33,6 +33,7 @@
 //                               as tabular/hybrid-grain emulsions; added
 //                               StepAgitationCadence.fullDescription; removed
 //                               twoBathRollCount from DevelopmentWorkflow
+//   28/12/2026  Paul Willmott - Added Equatable conformance to ResolvedWorkflowStep
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -292,7 +293,7 @@ struct DevelopmentWorkflow: Identifiable, Codable, Equatable {
   }
 }
 
-struct ResolvedWorkflowStep: Identifiable {
+struct ResolvedWorkflowStep: Identifiable, Equatable {
   let id: UUID
   let category: WorkflowStepCategory
   let title: String

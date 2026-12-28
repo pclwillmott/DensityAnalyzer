@@ -30,6 +30,8 @@
 //   28/12/2026  Paul Willmott - Removed Project & Initial Roll Details, removed
 //                               Sensitometry Options & sample button, removed
 //                               section numbering & fixed sheet height
+//   28/12/2026  Paul Willmott - Updated default task to .kodakContrastIndex
+//                               after moving negative development to .filmworkflow
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -42,7 +44,7 @@ struct NewProjectAssistantView: View {
   @Bindable var store: ProjectStore
   @Environment(\.dismiss) private var dismiss
 
-  @State private var selectedTask: CalibrationTask = .developNegative
+  @State private var selectedTask: CalibrationTask = .kodakContrastIndex
 
   var body: some View {
     VStack(spacing: 0) {
@@ -53,9 +55,9 @@ struct NewProjectAssistantView: View {
           .frame(width: 36, height: 36)
 
         VStack(alignment: .leading, spacing: 2) {
-          Text("New Project Assistant")
+          Text("New Calibration Project")
             .font(.title3.bold())
-          Text("Choose the project type so the workspace shows only relevant tools and fields.")
+          Text("Choose the sensitometric calibration task for this project.")
             .font(.caption)
             .foregroundColor(.secondary)
         }
@@ -69,7 +71,7 @@ struct NewProjectAssistantView: View {
       Divider()
 
       Form {
-        Section("Choose Project Type") {
+        Section("Choose Calibration Task") {
           ForEach(CalibrationTask.allCases) { task in
             let isSelected = selectedTask == task
             HStack(spacing: 10) {
@@ -124,7 +126,7 @@ struct NewProjectAssistantView: View {
       .padding(.vertical, 12)
       .background(Color(NSColor.controlBackgroundColor))
     }
-    .frame(width: 560, height: 480)
+    .frame(width: 560, height: 430)
     .onAppear {
       let remembered = UserDefaultsTemplate.load()
       selectedTask = remembered.calibrationTask

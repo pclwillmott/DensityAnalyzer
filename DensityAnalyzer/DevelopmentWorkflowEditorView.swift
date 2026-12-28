@@ -31,6 +31,8 @@
 //                               Warning pickers for large-tank drain times
 //   28/12/2026  Paul Willmott - Removed "(Fresh)" from Bath 2 title and
 //                               removed Two-Bath Rolls Processed section
+//   28/12/2026  Paul Willmott - Added optional sheet header & Done button when
+//                               presented inside DevelopmentAssistantView
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -38,7 +40,9 @@ import SwiftUI
 struct DevelopmentWorkflowEditorView: View {
   @Bindable var workflowStore: DevelopmentWorkflowStore
   @Bindable var projectStore: ProjectStore
+  var isPresentedAsSheet: Bool = false
 
+  @Environment(\.dismiss) private var dismiss
   @State private var selectedWorkflowID: UUID?
 
   private let pourOutWarningOptions: [Int] = [0, 5, 10, 15, 20, 25, 30]
@@ -51,81 +55,101 @@ struct DevelopmentWorkflowEditorView: View {
   }
 
   var body: some View {
-    HSplitView {
-      VStack(spacing: 0) {
-        List(selection: $selectedWorkflowID) {
-          ForEach(workflowStore.workflows) { wf in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(wf.name)
-                .font(.body.weight(.medium))
-                .lineLimit(1)
-              Text("\(wf.steps.count) steps • \(wf.fixerPreset.name)")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-            }
-            .tag(wf.id)
-            .padding(.vertical, 2)
-            .contextMenu {
-              Button("Duplicate") {
-                let copy = workflowStore.duplicateWorkflow(wf)
-                selectedWorkflowID = copy.id
-              }
-              Button("Delete", role: .destructive) {
-                workflowStore.deleteWorkflow(wf.id)
-                selectedWorkflowID = workflowStore.workflows.first?.id
-              }
-              .disabled(workflowStore.workflows.count <= 1)
-            }
+    VStack(spacing: 0) {
+      if isPresentedAsSheet {
+        HStack {
+          Text("Development Workflow Assistant")
+            .font(.headline)
+          Spacer()
+          Button("Done") {
+            dismiss()
           }
+          .buttonStyle(.borderedProminent)
+          .keyboardShortcut(.defaultAction)
         }
-        .listStyle(.sidebar)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(NSColor.controlBackgroundColor))
 
         Divider()
+      }
 
-        HStack(spacing: 8) {
-          Button {
-            let added = workflowStore.addWorkflow()
-            selectedWorkflowID = added.id
-          } label: {
-            Image(systemName: "plus")
+      HSplitView {
+        VStack(spacing: 0) {
+          List(selection: $selectedWorkflowID) {
+            ForEach(workflowStore.workflows) { wf in
+              VStack(alignment: .leading, spacing: 2) {
+                Text(wf.name)
+                  .font(.body.weight(.medium))
+                  .lineLimit(1)
+                Text("\(wf.steps.count) steps • \(wf.fixerPreset.name)")
+                  .font(.caption)
+                  .foregroundColor(.secondary)
+                  .lineLimit(1)
+              }
+              .tag(wf.id)
+              .padding(.vertical, 2)
+              .contextMenu {
+                Button("Duplicate") {
+                  let copy = workflowStore.duplicateWorkflow(wf)
+                  selectedWorkflowID = copy.id
+                }
+                Button("Delete", role: .destructive) {
+                  workflowStore.deleteWorkflow(wf.id)
+                  selectedWorkflowID = workflowStore.workflows.first?.id
+                }
+                .disabled(workflowStore.workflows.count <= 1)
+              }
+            }
           }
-          .help("New Workflow")
+          .listStyle(.sidebar)
 
-          Button {
-            if let id = selectedWorkflowID {
-              workflowStore.deleteWorkflow(id)
+          Divider()
+
+          HStack(spacing: 8) {
+            Button {
+              let added = workflowStore.addWorkflow()
+              selectedWorkflowID = added.id
+            } label: {
+              Image(systemName: "plus")
+            }
+            .help("New Workflow")
+
+            Button {
+              if let id = selectedWorkflowID {
+                workflowStore.deleteWorkflow(id)
+                selectedWorkflowID = workflowStore.workflows.first?.id
+              }
+            } label: {
+              Image(systemName: "minus")
+            }
+            .disabled(workflowStore.workflows.count <= 1 || selectedWorkflowID == nil)
+            .help("Delete Selected Workflow")
+
+            Spacer()
+
+            Button("Reset Defaults") {
+              workflowStore.resetToDefaults()
               selectedWorkflowID = workflowStore.workflows.first?.id
             }
-          } label: {
-            Image(systemName: "minus")
+            .font(.caption)
           }
-          .disabled(workflowStore.workflows.count <= 1 || selectedWorkflowID == nil)
-          .help("Delete Selected Workflow")
+          .padding(8)
+          .background(Color(NSColor.controlBackgroundColor))
+        }
+        .frame(minWidth: 250, idealWidth: 275, maxWidth: 340)
 
-          Spacer()
-
-          Button("Reset Defaults") {
-            workflowStore.resetToDefaults()
-            selectedWorkflowID = workflowStore.workflows.first?.id
+        Group {
+          if let idx = selectedIndex, workflowStore.workflows.indices.contains(idx) {
+            workflowDetailForm(index: idx)
+          } else {
+            Text("Select or create a development workflow")
+              .foregroundColor(.secondary)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
-          .font(.caption)
         }
-        .padding(8)
-        .background(Color(NSColor.controlBackgroundColor))
+        .frame(minWidth: 560, idealWidth: 640)
       }
-      .frame(minWidth: 250, idealWidth: 275, maxWidth: 340)
-
-      Group {
-        if let idx = selectedIndex, workflowStore.workflows.indices.contains(idx) {
-          workflowDetailForm(index: idx)
-        } else {
-          Text("Select or create a development workflow")
-            .foregroundColor(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-      }
-      .frame(minWidth: 560, idealWidth: 640)
     }
     .frame(minWidth: 840, idealWidth: 920, minHeight: 640, idealHeight: 700)
     .onAppear {

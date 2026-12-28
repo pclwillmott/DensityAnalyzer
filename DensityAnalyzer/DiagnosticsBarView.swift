@@ -29,6 +29,7 @@
 //                               task diagnostics & 2-space indentation
 //   27/12/2026  Paul Willmott - Aligned CurveAnalysisResult property names
 //                               (zoneINet, developmentVerdict & paperGradeVerdict)
+//   28/12/2026  Paul Willmott - Removed .developNegative case from banner switch
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -128,9 +129,6 @@ struct DiagnosticsBarView: View {
   @ViewBuilder
   private var taskSpecificDiagnosticBanner: some View {
     switch project.calibrationTask {
-    case .developNegative:
-      EmptyView()
-
     case .kodakContrastIndex:
       let targetCI = project.enlargerTarget.targetCI
       let ciFit = DensityAnalyzerEngine.fitTimeForTargetCI(curves: allSelectedCurves, targetCI: targetCI)

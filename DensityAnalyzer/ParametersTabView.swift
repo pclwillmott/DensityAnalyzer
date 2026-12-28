@@ -31,6 +31,9 @@
 //                               Develop Negative mode & Development Assistant button
 //   28/12/2026  Paul Willmott - Restricted Darkroom Timer section to
 //                               developNegative project type only
+//   28/12/2026  Paul Willmott - Added one-click Apply button next to
+//                               Recommended Development Time & removed
+//                               developNegative branching
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -39,49 +42,48 @@ struct ParametersTabView: View {
   @Bindable var store: ProjectStore
   let project: DensityProject
   let dataset: DensityDataset
-  @Environment(\.openWindow) private var openWindow
 
   private let temperaturesC: [Double] = stride(from: 15.0, through: 28.0, by: 0.5).map { $0 }
 
   var body: some View {
-    let isSensitometric = project.calibrationTask.isSensitometric
     let recommendation = DevelopmentTimeCatalog.recommend(
       filmStock: dataset.metadata.filmStock,
       developer: dataset.metadata.developer,
       temperatureC: dataset.metadata.temperatureC,
       testedEI: dataset.metadata.testedEI
     )
+    let canApplyRecommendation = DevTimeFormatter.parseMinutes(from: recommendation.formattedTime) != nil
+      && !recommendation.formattedTime.contains("+")
+      && dataset.metadata.devTime != recommendation.formattedTime
 
     Form {
-      Section(isSensitometric ? "Dataset & Wedge" : "Roll Identification") {
-        TextField(isSensitometric ? "Dataset Label" : "Roll Label", text: Binding(
+      Section("Dataset & Wedge") {
+        TextField("Dataset Label", text: Binding(
           get: { dataset.title },
           set: { val in store.updateActiveDataset { $0.title = val } }
         ))
 
-        TextField(isSensitometric ? "Roll / Strip No." : "Roll Number", text: Binding(
+        TextField("Roll / Strip No.", text: Binding(
           get: { dataset.metadata.rollNumber },
           set: { val in store.updateActiveDataset { $0.metadata.rollNumber = val } }
         ))
 
-        DatePicker(isSensitometric ? "Test Date" : "Development Date", selection: Binding(
+        DatePicker("Test Date", selection: Binding(
           get: { dataset.metadata.testDate },
           set: { val in store.updateActiveDataset { $0.metadata.testDate = val } }
         ), displayedComponents: .date)
 
-        if isSensitometric {
-          Picker("Step Wedge", selection: Binding(
-            get: { dataset.wedgeMode },
-            set: { val in
-              store.updateActiveDataset {
-                $0.wedgeMode = val
-                $0.exposureSettings.clampMeteredAperture(for: val)
-              }
+        Picker("Step Wedge", selection: Binding(
+          get: { dataset.wedgeMode },
+          set: { val in
+            store.updateActiveDataset {
+              $0.wedgeMode = val
+              $0.exposureSettings.clampMeteredAperture(for: val)
             }
-          )) {
-            ForEach(WedgeStepMode.allCases) { m in
-              Text(m.rawValue).tag(m)
-            }
+          }
+        )) {
+          ForEach(WedgeStepMode.allCases) { m in
+            Text(m.rawValue).tag(m)
           }
         }
       }
@@ -94,11 +96,11 @@ struct ParametersTabView: View {
           )) { preset in
             store.updateActiveDataset { $0.metadata.testedEI = preset.boxISO }
           }
-          .frame(width: 220)
+          .frame(minWidth: 220, maxWidth: .infinity)
         }
 
         TextField(
-          project.calibrationTask == .isoFilmSpeed ? "Metered Reference EI" : (isSensitometric ? "Tested EI" : "Rated EI"),
+          project.calibrationTask == .isoFilmSpeed ? "Metered Reference EI" : "Tested EI",
           value: Binding(
             get: { dataset.metadata.testedEI },
             set: { val in store.updateActiveDataset { $0.metadata.testedEI = val } }
@@ -114,7 +116,7 @@ struct ParametersTabView: View {
             get: { dataset.metadata.developer },
             set: { val in store.updateActiveDataset { $0.metadata.developer = val } }
           ))
-          .frame(width: 220)
+          .frame(minWidth: 220, maxWidth: .infinity)
         }
 
         LabeledContent("Development Time") {
@@ -162,6 +164,16 @@ struct ParametersTabView: View {
               .font(.body.monospacedDigit().weight(.semibold))
               .foregroundColor(recommendation.hasWarning ? .orange : .primary)
 
+            if canApplyRecommendation {
+              Button("Apply") {
+                store.updateActiveDataset {
+                  $0.metadata.devTime = recommendation.formattedTime
+                }
+              }
+              .controlSize(.small)
+              .help("Set Development Time to \(recommendation.formattedTime)")
+            }
+
             Text(recommendation.provenanceTag)
               .font(.caption)
               .foregroundColor(.secondary)
@@ -205,25 +217,6 @@ struct ParametersTabView: View {
 
         taskSpecificTargetControls
       }
-
-      if project.calibrationTask == .developNegative {
-        Section("Darkroom Timer") {
-          HStack(spacing: 12) {
-            Button {
-              openWindow(id: "dev-assistant")
-            } label: {
-              Label("Open Development Assistant…", systemImage: "timer")
-            }
-            .buttonStyle(.borderedProminent)
-
-            Button {
-              openWindow(id: "workflow-editor")
-            } label: {
-              Label("Workflow Setup…", systemImage: "list.bullet.rectangle")
-            }
-          }
-        }
-      }
     }
     .formStyle(.grouped)
     .controlSize(.regular)
@@ -231,8 +224,6 @@ struct ParametersTabView: View {
 
   private var developmentSectionTitle: String {
     switch project.calibrationTask {
-    case .developNegative:
-      return "Development Parameters"
     case .kodakContrastIndex:
       return "Development & Kodak Contrast Index Target"
     case .ilfordAverageGradient:
@@ -247,9 +238,6 @@ struct ParametersTabView: View {
   @ViewBuilder
   private var taskSpecificTargetControls: some View {
     switch project.calibrationTask {
-    case .developNegative:
-      EmptyView()
-
     case .kodakContrastIndex:
       Picker("Project Enlarger Target", selection: Binding(
         get: { project.enlargerTarget },

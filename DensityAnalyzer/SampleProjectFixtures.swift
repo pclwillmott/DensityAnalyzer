@@ -29,6 +29,8 @@
 //                               indentation & task-specific debug fixtures
 //   27/12/2026  Paul Willmott - Fixed rawInputs keys to 0...10 and added a
 //                               dedicated ISO 6:1993 sample fixture (ISO 125/22°)
+//   28/12/2026  Paul Willmott - Removed .developNegative sample fixture after
+//                               moving film development to .filmworkflow
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -37,8 +39,6 @@ import Foundation
 enum SampleProjectFixtures {
   static func makeSampleProject(for task: CalibrationTask) -> DensityProject {
     switch task {
-    case .developNegative:
-      return makeDevelopNegativeSample()
     case .kodakContrastIndex:
       return makeKodakCISample()
     case .ilfordAverageGradient:
@@ -48,62 +48,6 @@ enum SampleProjectFixtures {
     case .isoFilmSpeed:
       return makeISOSpeedSample()
     }
-  }
-
-  private static func makeDevelopNegativeSample() -> DensityProject {
-    let baseDate = Calendar.current.startOfDay(for: Date.now)
-    let remembered = UserDefaultsTemplate.load()
-
-    let roll1 = DensityDataset(
-      id: UUID(),
-      title: "Roll 01 — Somerset Coast",
-      isOverlayed: false,
-      wedgeMode: .elevenStep,
-      metadata: RollMetadata(
-        rollNumber: "01",
-        testDate: baseDate,
-        filmStock: "Ilford FP4 Plus 125",
-        testedEI: 125,
-        developer: "Ilford ID-11 (1+1)",
-        devTime: "11:00",
-        temperatureC: 20.0,
-        agitation: .ilfordStandard
-      ),
-      exposureSettings: remembered.exposureSettings,
-      basePlusFog: "",
-      rawInputs: [:]
-    )
-
-    let roll2 = DensityDataset(
-      id: UUID(),
-      title: "Roll 02 — Evening Harbor",
-      isOverlayed: false,
-      wedgeMode: .elevenStep,
-      metadata: RollMetadata(
-        rollNumber: "02",
-        testDate: baseDate,
-        filmStock: "Kodak Tri-X 400",
-        testedEI: 400,
-        developer: "Kodak D-76 (1+1)",
-        devTime: "09:45",
-        temperatureC: 20.0,
-        agitation: .kodakStandard
-      ),
-      exposureSettings: remembered.exposureSettings,
-      basePlusFog: "",
-      rawInputs: [:]
-    )
-
-    return DensityProject(
-      id: UUID(),
-      name: "Sample Film Development Session",
-      calibrationTask: .developNegative,
-      enlargerTarget: .diffusion,
-      ilfordGBarTarget: .diffusion,
-      referenceTempC: 20.0,
-      activeDatasetID: roll1.id,
-      datasets: [roll1, roll2]
-    )
   }
 
   private static func makeKodakCISample() -> DensityProject {
@@ -190,6 +134,7 @@ enum SampleProjectFixtures {
       datasets: [strip1, strip2, strip3]
     )
   }
+
   private static func makeIlfordGBarSample() -> DensityProject {
     var proj = makeKodakCISample()
     proj.name = "Sample Ilford Ḡ Calibration"
@@ -197,7 +142,6 @@ enum SampleProjectFixtures {
     proj.ilfordGBarTarget = .diffusion
     return proj
   }
-
   private static func makeTemperatureKSample() -> DensityProject {
     let baseDate = Calendar.current.startOfDay(for: Date.now)
     let remembered = UserDefaultsTemplate.load()

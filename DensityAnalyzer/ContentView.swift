@@ -31,6 +31,13 @@
 //                               toggleable Graph Paper canvas
 //   28/12/2026  Paul Willmott - Default & reset selectedTab to .parameters and
 //                               moved Camera Exposure tab to standalone view
+//   28/12/2026  Paul Willmott - Added Timer & Export PDF buttons to top action
+//                               bar and field-tool shortcuts on Project Launcher
+//   28/12/2026  Paul Willmott - Routed .filmworkflow documents to FilmWorkflowView,
+//                               removed .developNegative branching & added
+//                               Create Film Workflow export from calibrations
+//   28/12/2026  Paul Willmott - Presented NewFilmWorkflowAssistantView sheet
+//                               before saving new .filmworkflow files
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -48,6 +55,7 @@ struct ContentView: View {
   @Bindable var lensStore: LensLibraryStore
   @Binding var showGraphPaper: Bool
 
+  @Environment(\.openWindow) private var openWindow
   @State private var showSidebar: Bool = true
   @State private var selectedTab: CenterPanelTab = .parameters
 
@@ -62,9 +70,9 @@ struct ContentView: View {
 
   var body: some View {
     Group {
-      if let project = store.project, let dataset = store.activeDataset {
-        let isSensitometric = project.calibrationTask.isSensitometric
-
+      if let workflow = store.filmWorkflow {
+        FilmWorkflowView(store: store, workflow: workflow)
+      } else if let project = store.project, let dataset = store.activeDataset {
         VStack(spacing: 0) {
           topActionBar(project: project, dataset: dataset)
           Divider()
@@ -78,11 +86,11 @@ struct ContentView: View {
             centerPanel(project: project, dataset: dataset)
               .frame(
                 minWidth: 380,
-                idealWidth: isSensitometric ? 490 : 720,
-                maxWidth: isSensitometric && showGraphPaper ? 760 : .infinity
+                idealWidth: 490,
+                maxWidth: showGraphPaper ? 760 : .infinity
               )
 
-            if isSensitometric && showGraphPaper {
+            if showGraphPaper {
               GraphPaperCanvas(
                 rows: analyzedRows,
                 analysis: analysisResult,
@@ -107,6 +115,9 @@ struct ContentView: View {
     .sheet(isPresented: $store.isShowingNewProjectAssistant) {
       NewProjectAssistantView(store: store)
     }
+    .sheet(isPresented: $store.isShowingNewFilmWorkflowAssistant) {
+      NewFilmWorkflowAssistantView(store: store)
+    }
     .onAppear { recalculateAll() }
     .onChange(of: store.project?.id) {
       selectedTab = .parameters
@@ -116,9 +127,9 @@ struct ContentView: View {
   }
 
   private var currentDocumentState: AnalyzerDocumentState? {
-    guard let project = store.project, let dataset = store.activeDataset else { return nil }
+    guard store.filmWorkflow == nil,
+          let dataset = store.activeDataset else { return nil }
     return AnalyzerDocumentState(
-      isSensitometric: project.calibrationTask.isSensitometric,
       mode: dataset.wedgeMode,
       basePlusFog: dataset.basePlusFog,
       rows: analyzedRows,
@@ -128,10 +139,10 @@ struct ContentView: View {
       onImportCSV: { store.importCSVAsDataset() }
     )
   }
-
   private var projectLauncherView: some View {
-    let recentURLs = NSDocumentController.shared.recentDocumentURLs.filter {
-      $0.pathExtension.lowercased() == "densityproj" && FileManager.default.fileExists(atPath: $0.path)
+    let recentURLs = NSDocumentController.shared.recentDocumentURLs.filter { url in
+      let ext = url.pathExtension.lowercased()
+      return (ext == "densityproj" || ext == "filmworkflow") && FileManager.default.fileExists(atPath: url.path)
     }
 
     return VStack(spacing: 22) {
@@ -141,55 +152,81 @@ struct ContentView: View {
         .resizable()
         .interpolation(.high)
         .aspectRatio(contentMode: .fit)
-        .frame(width: 256, height: 256)
+        .frame(width: 240, height: 240)
 
       VStack(spacing: 6) {
         Text("Film Density & EI Analyzer")
           .font(.largeTitle.bold())
-        Text("Black-and-white sensitometry, Zone System calibration, and darkroom development assistant.")
+        Text("Black-and-white sensitometry, film workflows, and darkroom development timer.")
           .font(.subheadline)
           .foregroundColor(.secondary)
       }
 
-      HStack(spacing: 14) {
+      HStack(spacing: 12) {
         Button {
           store.beginNewProjectFlow()
         } label: {
-          Label("New Project…", systemImage: "plus.rectangle.on.folder")
-            .frame(minWidth: 160)
+          Label("New Calibration Project…", systemImage: "chart.xyaxis.line")
+            .frame(minWidth: 185)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
 
         Button {
-          store.openProject()
+          store.beginNewFilmWorkflowFlow()
         } label: {
-          Label("Open Existing Project…", systemImage: "folder")
-            .frame(minWidth: 180)
+          Label("New Film Workflow…", systemImage: "film.stack")
+            .frame(minWidth: 175)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+
+        Button {
+          store.openDocument()
+        } label: {
+          Label("Open…", systemImage: "folder")
+            .frame(minWidth: 115)
         }
         .controlSize(.large)
       }
 
+      HStack(spacing: 12) {
+        Button {
+          openWindow(id: "create-step-wedge")
+        } label: {
+          Label("Create Step Wedge…", systemImage: "camera.aperture")
+        }
+        .controlSize(.regular)
+
+        Button {
+          openWindow(id: "reciprocity")
+        } label: {
+          Label("Reciprocity Cheat Sheet…", systemImage: "clock.arrow.circlepath")
+        }
+        .controlSize(.regular)
+      }
+
       if !recentURLs.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
-          Text("RECENT PROJECTS")
+          Text("RECENT FILES")
             .font(.caption2.bold())
             .foregroundColor(.secondary)
             .padding(.horizontal, 4)
 
           VStack(spacing: 4) {
             ForEach(recentURLs.prefix(5), id: \.self) { url in
+              let isWorkflow = url.pathExtension.lowercased() == "filmworkflow"
               Button {
-                store.openProject(from: url)
+                store.openDocument(from: url)
               } label: {
                 HStack(spacing: 8) {
-                  Image(systemName: "doc.text")
-                    .foregroundColor(.accentColor)
+                  Image(systemName: isWorkflow ? "film.stack" : "doc.text")
+                    .foregroundColor(isWorkflow ? .teal : .accentColor)
                   Text(url.deletingPathExtension().lastPathComponent)
                     .font(.callout.weight(.medium))
                   Spacer()
-                  Text(url.deletingLastPathComponent().lastPathComponent)
-                    .font(.caption)
+                  Text(isWorkflow ? "Film Workflow" : "Calibration")
+                    .font(.caption2)
                     .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 10)
@@ -203,7 +240,7 @@ struct ContentView: View {
             }
           }
         }
-        .frame(width: 420)
+        .frame(width: 440)
         .padding(.top, 6)
       }
 
@@ -240,69 +277,78 @@ struct ContentView: View {
 
       Spacer(minLength: 0)
 
-      if project.calibrationTask.isSensitometric {
-        Toggle(isOn: $showGraphPaper) {
-          Label("Graph Paper", systemImage: "chart.xyaxis.line")
-            .font(.caption.weight(.medium))
-        }
-        .toggleStyle(.button)
-        .help("Show or hide the Curve Plotting Graph Paper")
+      Button {
+        _ = store.exportCalibrationToFilmWorkflow(
+          analysis: analysisResult,
+          overlayCurves: overlayCurves
+        )
+      } label: {
+        Label("Create Film Workflow…", systemImage: "film.stack")
+          .font(.caption.weight(.medium))
       }
+      .help("Save calibrated EI, time & temperature curve as a .filmworkflow file")
+
+      Button {
+        ReportPDFExporter.exportGraphPaperPDF(
+          rows: analyzedRows,
+          analysis: analysisResult,
+          metadata: dataset.metadata,
+          pinnedCurves: overlayCurves,
+          blankOnly: false
+        )
+      } label: {
+        Label("Export PDF…", systemImage: "arrow.down.doc")
+          .font(.caption.weight(.medium))
+      }
+      .help("Export Plotted Curve as PDF (⇧⌘E)")
+
+      Toggle(isOn: $showGraphPaper) {
+        Label("Graph Paper", systemImage: "chart.xyaxis.line")
+          .font(.caption.weight(.medium))
+      }
+      .toggleStyle(.button)
+      .help("Show or hide the Curve Plotting Graph Paper")
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 8)
   }
 
-  @ViewBuilder
   private func centerPanel(project: DensityProject, dataset: DensityDataset) -> some View {
-    if project.calibrationTask.isSensitometric {
-      VStack(spacing: 0) {
-        Picker("Center Tab", selection: $selectedTab) {
-          ForEach(CenterPanelTab.allCases) { tab in
-            Text(tab.rawValue).tag(tab)
-          }
+    VStack(spacing: 0) {
+      Picker("Center Tab", selection: $selectedTab) {
+        ForEach(CenterPanelTab.allCases) { tab in
+          Text(tab.rawValue).tag(tab)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-
-        Divider()
-
-        Group {
-          switch selectedTab {
-          case .parameters:
-            ParametersTabView(store: store, project: project, dataset: dataset)
-          case .data:
-            DensityDataTabView(store: store, dataset: dataset, analyzedRows: analyzedRows)
-          }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-        Divider()
-
-        DiagnosticsBarView(
-          project: project,
-          dataset: dataset,
-          analysisResult: analysisResult,
-          overlayCurves: overlayCurves
-        )
       }
-    } else {
-      // Develop Regular Negative mode: clean two-panel layout (Sidebar + Parameters only)
-      ParametersTabView(store: store, project: project, dataset: dataset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .pickerStyle(.segmented)
+      .labelsHidden()
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+
+      Divider()
+
+      Group {
+        switch selectedTab {
+        case .parameters:
+          ParametersTabView(store: store, project: project, dataset: dataset)
+        case .data:
+          DensityDataTabView(store: store, dataset: dataset, analyzedRows: analyzedRows)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+      Divider()
+
+      DiagnosticsBarView(
+        project: project,
+        dataset: dataset,
+        analysisResult: analysisResult,
+        overlayCurves: overlayCurves
+      )
     }
   }
-
   private func recalculateAll() {
     guard let project = store.project, let active = store.activeDataset else {
-      analyzedRows = []
-      overlayCurves = []
-      return
-    }
-
-    guard project.calibrationTask.isSensitometric else {
       analyzedRows = []
       overlayCurves = []
       return

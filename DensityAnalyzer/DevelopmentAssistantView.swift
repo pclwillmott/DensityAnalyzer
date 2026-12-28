@@ -33,6 +33,10 @@
 //   28/12/2026  Paul Willmott - Widened Workflow picker to prevent truncation,
 //                               removed Reset button, and removed redundant
 //                               STEP X OF Y label from right panel
+//   28/12/2026  Paul Willmott - Presented DevelopmentWorkflowEditorView as an
+//                               in-window sheet from the workflow settings icon
+//   28/12/2026  Paul Willmott - Added direct FilmWorkflowLaunchContext support
+//                               so .filmworkflow profiles drive timer & steps
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -157,9 +161,9 @@ enum DarkroomPhaseState {
 struct DevelopmentAssistantView: View {
   @Bindable var workflowStore: DevelopmentWorkflowStore
   @Bindable var projectStore: ProjectStore
-  @Environment(\.openWindow) private var openWindow
 
   @State private var selectedWorkflowID: UUID?
+  @State private var isShowingWorkflowSheet: Bool = false
   @State private var currentStepIndex: Int = 0
   @State private var remainingSeconds: Int = 0
   @State private var isRunning: Bool = false
@@ -170,6 +174,16 @@ struct DevelopmentAssistantView: View {
 
   private let ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
+  private var activeLaunchContext: FilmWorkflowLaunchContext? {
+    if let pending = projectStore.pendingTimerContext {
+      return pending
+    }
+    if let wf = projectStore.filmWorkflow, let profile = wf.activeProfile {
+      return wf.makeLaunchContext(for: profile)
+    }
+    return nil
+  }
+
   private var activeWorkflow: DevelopmentWorkflow {
     if let id = selectedWorkflowID,
        let match = workflowStore.workflows.first(where: { $0.id == id }) {
@@ -179,7 +193,10 @@ struct DevelopmentAssistantView: View {
   }
 
   private var resolvedSteps: [ResolvedWorkflowStep] {
-    activeWorkflow.resolvedSteps(for: projectStore.activeDataset)
+    if let ctx = activeLaunchContext {
+      return ctx.steps
+    }
+    return activeWorkflow.resolvedSteps(for: projectStore.activeDataset)
   }
 
   private var currentStep: ResolvedWorkflowStep? {
@@ -187,13 +204,14 @@ struct DevelopmentAssistantView: View {
     return resolvedSteps[currentStepIndex]
   }
   var body: some View {
+    let ctx = activeLaunchContext
     let dataset = projectStore.activeDataset
-    let filmStock = dataset?.metadata.filmStock ?? "Ilford FP4 Plus 125"
-    let grain = EmulsionGrainType.classify(filmStock: filmStock)
+    let filmStock = ctx?.filmStock ?? dataset?.metadata.filmStock ?? "Ilford FP4 Plus 125"
+    let grain = ctx?.grainType ?? EmulsionGrainType.classify(filmStock: filmStock)
     let phase = evaluatePhase()
 
     VStack(spacing: 0) {
-      topRollSummaryBar(dataset: dataset, filmStock: filmStock, grain: grain)
+      topRollSummaryBar(ctx: ctx, dataset: dataset, filmStock: filmStock, grain: grain)
       Divider()
 
       HSplitView {
@@ -261,6 +279,17 @@ struct DevelopmentAssistantView: View {
       }
     }
     .frame(minWidth: 820, idealWidth: 920, minHeight: 540, idealHeight: 580)
+    .sheet(isPresented: $isShowingWorkflowSheet, onDismiss: {
+      if isWaitingForUserStart {
+        resetSession(announceReady: false)
+      }
+    }) {
+      DevelopmentWorkflowEditorView(
+        workflowStore: workflowStore,
+        projectStore: projectStore,
+        isPresentedAsSheet: true
+      )
+    }
     .focusable()
     .onKeyPress(.space) {
       handleSpacebarPress()
@@ -268,6 +297,11 @@ struct DevelopmentAssistantView: View {
     }
     .onReceive(ticker) { _ in
       handleTimerTick()
+    }
+    .onChange(of: projectStore.pendingTimerContext) {
+      if projectStore.pendingTimerContext != nil {
+        resetSession(announceReady: true)
+      }
     }
     .onAppear {
       if selectedWorkflowID == nil {
@@ -278,51 +312,71 @@ struct DevelopmentAssistantView: View {
     .onDisappear {
       isRunning = false
       announcer.stop()
+      projectStore.pendingTimerContext = nil
     }
   }
 
   private func topRollSummaryBar(
+    ctx: FilmWorkflowLaunchContext?,
     dataset: DensityDataset?,
     filmStock: String,
     grain: EmulsionGrainType
   ) -> some View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(filmStock)
-          .font(.headline)
-        if let ds = dataset {
-          Text("\(ds.metadata.developer) • \(ds.metadata.devTime) @ \(ds.metadata.formattedTemp) • \(grain.rawValue)")
+        if let ctx {
+          Text("\(ctx.filmStock) (EI \(ctx.ratedEI))")
+            .font(.headline)
+          Text("\(ctx.developer) • \(ctx.devTime) @ \(ctx.formattedTemp) • \(ctx.grainType.rawValue)")
             .font(.caption)
             .foregroundColor(.secondary)
         } else {
-          Text("No active dataset — using workflow defaults • \(grain.rawValue)")
-            .font(.caption)
-            .foregroundColor(.secondary)
+          Text(filmStock)
+            .font(.headline)
+          if let ds = dataset {
+            Text("\(ds.metadata.developer) • \(ds.metadata.devTime) @ \(ds.metadata.formattedTemp) • \(grain.rawValue)")
+              .font(.caption)
+              .foregroundColor(.secondary)
+          } else {
+            Text("No active file — using workflow template defaults • \(grain.rawValue)")
+              .font(.caption)
+              .foregroundColor(.secondary)
+          }
         }
       }
 
       Spacer(minLength: 12)
 
-      Picker("Workflow", selection: Binding(
-        get: { activeWorkflow.id },
-        set: { newID in
-          selectedWorkflowID = newID
-          resetSession(announceReady: true)
+      if let ctx {
+        Label(ctx.workflowName, systemImage: "film.stack")
+          .font(.caption.weight(.semibold))
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(Color.accentColor.opacity(0.14))
+          .foregroundColor(.accentColor)
+          .cornerRadius(6)
+      } else {
+        Picker("Workflow", selection: Binding(
+          get: { activeWorkflow.id },
+          set: { newID in
+            selectedWorkflowID = newID
+            resetSession(announceReady: true)
+          }
+        )) {
+          ForEach(workflowStore.workflows) { wf in
+            Text(wf.name).tag(wf.id)
+          }
         }
-      )) {
-        ForEach(workflowStore.workflows) { wf in
-          Text(wf.name).tag(wf.id)
-        }
-      }
-      .labelsHidden()
-      .frame(minWidth: 320, idealWidth: 380, maxWidth: 440)
+        .labelsHidden()
+        .frame(minWidth: 320, idealWidth: 380, maxWidth: 440)
 
-      Button {
-        openWindow(id: "workflow-editor")
-      } label: {
-        Image(systemName: "slider.horizontal.3")
+        Button {
+          isShowingWorkflowSheet = true
+        } label: {
+          Image(systemName: "slider.horizontal.3")
+        }
+        .help("Edit Development Workflows")
       }
-      .help("Edit Development Workflows")
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
@@ -641,7 +695,6 @@ struct DevelopmentAssistantView: View {
 
   private func estimatedSpeechLeadSeconds(for cue: String) -> Int {
     let words = cue.split { $0.isWhitespace }.count
-    // At AVSpeechUtterance rate 0.48 (~0.42s/word) + 0.50s buffer before first tick
     return max(2, Int(ceil(Double(words) * 0.42 + 0.50)))
   }
 

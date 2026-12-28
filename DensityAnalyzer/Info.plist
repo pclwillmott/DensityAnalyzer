@@ -6,7 +6,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Density Analyzer Project</string>
+			<string>Sensitometric Calibration Project</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
@@ -14,6 +14,22 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.densityanalyzer.project</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>filmworkflow</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>Film Workflow Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.densityanalyzer.filmworkflow</string>
 			</array>
 		</dict>
 	</array>
@@ -24,6 +40,8 @@
 			<array>
 				<string>public.json</string>
 			</array>
+			<key>UTTypeDescription</key>
+			<string>Sensitometric Calibration Project</string>
 			<key>UTTypeIcons</key>
 			<dict/>
 			<key>UTTypeIdentifier</key>
@@ -33,6 +51,25 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>densityproj</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Film Workflow Document</string>
+			<key>UTTypeIcons</key>
+			<dict/>
+			<key>UTTypeIdentifier</key>
+			<string>com.densityanalyzer.filmworkflow</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>filmworkflow</string>
 				</array>
 			</dict>
 		</dict>

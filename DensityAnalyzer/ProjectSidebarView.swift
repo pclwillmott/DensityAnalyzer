@@ -29,6 +29,10 @@
 //                               selection control & 2-space indentation
 //   27/12/2026  Paul Willmott - Replaced interactive task picker with read-only
 //                               Project Type badge set at project creation
+//   28/12/2026  Paul Willmott - Color-coded overlay checkmarks & active curve
+//                               dot to match GraphPaperCanvas curve colors
+//   28/12/2026  Paul Willmott - Removed .developNegative branching (moved to
+//                               standalone FilmWorkflowView)
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -38,13 +42,24 @@ struct ProjectSidebarView: View {
   @Bindable var store: ProjectStore
   let project: DensityProject
 
+  private static let overlayPalette: [Color] = [.teal, .purple, .orange]
+
+  private var overlayColorMap: [UUID: Color] {
+    var map: [UUID: Color] = [:]
+    let overlayed = project.datasets.filter { $0.id != project.activeDatasetID && $0.isOverlayed }
+    for (idx, ds) in overlayed.enumerated() {
+      map[ds.id] = Self.overlayPalette[idx % Self.overlayPalette.count]
+    }
+    return map
+  }
+
   var body: some View {
-    let isSensitometric = project.calibrationTask.isSensitometric
+    let colorMap = overlayColorMap
 
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text("PROJECT")
+          Text("CALIBRATION PROJECT")
             .font(.caption2.bold())
             .foregroundColor(.secondary)
           Spacer()
@@ -90,7 +105,7 @@ struct ProjectSidebarView: View {
       Divider()
 
       HStack {
-        Text(isSensitometric ? "DATASETS (\(project.datasets.count))" : "ROLLS (\(project.datasets.count))")
+        Text("DATASETS (\(project.datasets.count))")
           .font(.caption2.bold())
           .foregroundColor(.secondary)
         Spacer()
@@ -100,7 +115,7 @@ struct ProjectSidebarView: View {
           Image(systemName: "plus")
         }
         .buttonStyle(.borderless)
-        .help(isSensitometric ? "Add New Dataset to Project" : "Add New Roll to Project")
+        .help("Add New Dataset to Project")
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 6)
@@ -108,26 +123,33 @@ struct ProjectSidebarView: View {
       List {
         ForEach(project.datasets) { ds in
           let isSelected = ds.id == project.activeDatasetID
+          let checkColor: Color = {
+            if !ds.isOverlayed { return .secondary }
+            if isSelected { return .red }
+            return colorMap[ds.id] ?? .teal
+          }()
+
           HStack(spacing: 8) {
-            if isSensitometric {
-              Button {
-                store.toggleOverlay(ds.id)
-              } label: {
-                Image(systemName: ds.isOverlayed ? "checkmark.circle.fill" : "circle")
-                  .foregroundColor(ds.isOverlayed ? .teal : .secondary)
-              }
-              .buttonStyle(.plain)
-              .help(overlayHelpText(for: project.calibrationTask))
-            } else {
-              Image(systemName: "film")
-                .font(.caption)
-                .foregroundColor(isSelected ? .accentColor : .secondary)
+            Button {
+              store.toggleOverlay(ds.id)
+            } label: {
+              Image(systemName: ds.isOverlayed ? "checkmark.circle.fill" : "circle")
+                .foregroundColor(checkColor)
             }
+            .buttonStyle(.plain)
+            .help(overlayHelpText(for: project.calibrationTask))
 
             VStack(alignment: .leading, spacing: 2) {
-              Text(ds.displayTitle)
-                .font(.caption.weight(isSelected ? .bold : .medium))
-                .lineLimit(1)
+              HStack(spacing: 5) {
+                if isSelected {
+                  Circle()
+                    .fill(Color.red)
+                    .frame(width: 6, height: 6)
+                }
+                Text(ds.displayTitle)
+                  .font(.caption.weight(isSelected ? .bold : .medium))
+                  .lineLimit(1)
+              }
               Text(datasetSubtitle(for: ds, task: project.calibrationTask))
                 .font(.caption2)
                 .foregroundColor(.secondary)
@@ -145,10 +167,10 @@ struct ProjectSidebarView: View {
             store.selectDataset(ds.id)
           }
           .contextMenu {
-            Button(isSensitometric ? "Duplicate Dataset" : "Duplicate Roll") {
+            Button("Duplicate Dataset") {
               store.duplicateDataset(ds)
             }
-            Button(isSensitometric ? "Delete Dataset" : "Delete Roll", role: .destructive) {
+            Button("Delete Dataset", role: .destructive) {
               store.deleteDataset(ds.id)
             }
             .disabled(project.datasets.count <= 1)
@@ -163,27 +185,25 @@ struct ProjectSidebarView: View {
         Button {
           store.addNewDataset()
         } label: {
-          Label(isSensitometric ? "New Dataset" : "New Roll", systemImage: "plus.rectangle.on.rectangle")
+          Label("New Dataset", systemImage: "plus.rectangle.on.rectangle")
             .frame(maxWidth: .infinity)
         }
 
-        if isSensitometric {
-          Button {
-            store.importCSVAsDataset()
-          } label: {
-            Label("Import CSV Dataset…", systemImage: "square.and.arrow.down")
-              .frame(maxWidth: .infinity)
-          }
-
-          #if DEBUG
-          Button {
-            store.loadSampleProjectForCurrentTask()
-          } label: {
-            Label("Load Task Sample", systemImage: "flask")
-              .frame(maxWidth: .infinity)
-          }
-          #endif
+        Button {
+          store.importCSVAsDataset()
+        } label: {
+          Label("Import CSV Dataset…", systemImage: "square.and.arrow.down")
+            .frame(maxWidth: .infinity)
         }
+
+        #if DEBUG
+        Button {
+          store.loadSampleProjectForCurrentTask()
+        } label: {
+          Label("Load Task Sample", systemImage: "flask")
+            .frame(maxWidth: .infinity)
+        }
+        #endif
       }
       .padding(10)
     }
@@ -192,8 +212,6 @@ struct ProjectSidebarView: View {
 
   private func overlayHelpText(for task: CalibrationTask) -> String {
     switch task {
-    case .developNegative:
-      return ""
     case .kodakContrastIndex:
       return "Overlay curve & include in Time/C.I. fit"
     case .ilfordAverageGradient:
@@ -207,8 +225,6 @@ struct ProjectSidebarView: View {
 
   private func datasetSubtitle(for ds: DensityDataset, task: CalibrationTask) -> String {
     switch task {
-    case .developNegative:
-      return "\(ds.metadata.filmStock) • \(ds.metadata.developer) • \(ds.metadata.devTime)"
     case .temperatureConstantK:
       return "\(ds.metadata.formattedTemp) • \(ds.metadata.devTime) • \(ds.metadata.developer)"
     default:

@@ -28,12 +28,13 @@
 //   27/12/2026  Paul Willmott - CalibrationTask.swift created
 //   27/12/2026  Paul Willmott - Added developNegative project type,
 //                               isSensitometric flag & defaultProjectName
+//   28/12/2026  Paul Willmott - Removed developNegative case in favor of
+//                               standalone .filmworkflow documents
 // -----------------------------------------------------------------------------
 
 import Foundation
 
 enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
-  case developNegative = "develop_negative"
   case kodakContrastIndex = "kodak_ci"
   case ilfordAverageGradient = "ilford_gbar"
   case temperatureConstantK = "temp_k"
@@ -41,14 +42,8 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var id: String { rawValue }
 
-  var isSensitometric: Bool {
-    self != .developNegative
-  }
-
   var shortTitle: String {
     switch self {
-    case .developNegative:
-      return "Develop Negative"
     case .kodakContrastIndex:
       return "Kodak C.I. Time"
     case .ilfordAverageGradient:
@@ -62,8 +57,6 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var menuTitle: String {
     switch self {
-    case .developNegative:
-      return "Develop Regular Negative"
     case .kodakContrastIndex:
       return "Kodak Contrast Index (C.I.) Time"
     case .ilfordAverageGradient:
@@ -77,8 +70,6 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var subtitle: String {
     switch self {
-    case .developNegative:
-      return "Log regular film parameters and run the darkroom Development Assistant"
     case .kodakContrastIndex:
       return "Calculate development time for target Kodak Contrast Index"
     case .ilfordAverageGradient:
@@ -92,8 +83,6 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var systemImage: String {
     switch self {
-    case .developNegative:
-      return "film"
     case .kodakContrastIndex:
       return "chart.line.uptrend.xyaxis"
     case .ilfordAverageGradient:
@@ -107,8 +96,6 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var defaultProjectName: String {
     switch self {
-    case .developNegative:
-      return "Film Development Session"
     case .kodakContrastIndex:
       return "Kodak C.I. Calibration"
     case .ilfordAverageGradient:
