@@ -28,12 +28,15 @@
 //   27/12/2026  Paul Willmott - DevelopmentWorkflowModels.swift created with 12
 //                               B&W stages, emulsion-aware timing & dataset sync
 //   27/12/2026  Paul Willmott - Added configurable defaultPourOutWarningSeconds
-//                               on DevelopmentWorkflow for large-tank drains
+//                               on ProcessTemplate for large-tank drains
 //   28/12/2026  Paul Willmott - Classified Fujifilm Acros II and Fomapan 200
 //                               as tabular/hybrid-grain emulsions; added
 //                               StepAgitationCadence.fullDescription; removed
-//                               twoBathRollCount from DevelopmentWorkflow
+//                               twoBathRollCount from ProcessTemplate
 //   28/12/2026  Paul Willmott - Added Equatable conformance to ResolvedWorkflowStep
+//   30/12/2026  Paul Willmott - Expanded StepAgitationCadence with multi-bath
+//                               datasheet protocols & renamed DevelopmentWorkflow
+//                               to ProcessTemplate to match UI terminology
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -103,13 +106,13 @@ enum WorkflowStepCategory: String, CaseIterable, Identifiable, Codable {
     case .developerBathA:  return .ilfordStandard
     case .developerBathB:  return .gentleEveryMinute
     case .acidStopBath:    return .continuous
-    case .waterRinseStop:  return .continuous
+    case .waterRinseStop:  return .waterRinseFillDump
     case .fixerBath1:      return .ilfordStandard
     case .fixerBath2:      return .ilfordStandard
     case .interimRinse:    return .continuous
-    case .hypoClear:       return .gentleEveryMinute
+    case .hypoClear:       return .kodakFixerHCA
     case .hardener:        return .gentleEveryMinute
-    case .archivalToner:   return .gentleEveryMinute
+    case .archivalToner:   return .pmkPyro15s
     case .finalWash:       return .runningWater
     case .wettingAgent:    return .gentleSwirlNoInversion
     }
@@ -120,7 +123,7 @@ enum WorkflowStepCategory: String, CaseIterable, Identifiable, Codable {
     case .preSoak:
       return "Temper tank to solution temperature. (Note: Ilford recommends omitting pre-soak on Ilford/Kentmere films.)"
     case .developerBathA:
-      return "Synced from active dataset parameters."
+      return "Synced from active film strip parameters."
     case .developerBathB:
       return "Second alkaline activator bath (Diafine / Divided D-23)."
     case .acidStopBath:
@@ -147,18 +150,30 @@ enum WorkflowStepCategory: String, CaseIterable, Identifiable, Codable {
   }
 }
 enum StepAgitationCadence: String, CaseIterable, Identifiable, Codable {
-  case continuous = "Continuous Inversion"
-  case initialContinuousThenRest = "30s Initial, Then Rest"
-  case ilfordStandard = "Ilford (10s every min)"
-  case kodakStandard = "Kodak (5s every 30s)"
-  case kodakTMax = "Kodak T-Max (5s every 30s)"
-  case gentleEveryMinute = "Gentle (5s every min)"
-  case semiStand = "Semi-Stand (30s start + midpoint)"
-  case modifiedIlfordWashStage1 = "Ilford Wash Stage 1 (5 inv before 5m stand)"
-  case modifiedIlfordWashStage2 = "Ilford Wash Stage 2 (10 inv before 5m stand)"
-  case modifiedIlfordWashStage3 = "Ilford Wash Stage 3 (20 inv before 5m stand)"
-  case runningWater = "Running Water Flow"
-  case gentleSwirlNoInversion = "Gentle Swirl Only (No Inversion)"
+  case continuous                 = "Continuous Inversion"
+  case initialContinuousThenRest  = "30s Initial, Then Rest"
+  case initial15sThenRest         = "15s Initial, Then Rest (Delicate Stop)"
+  case ilfordStandard             = "Ilford Standard (10s every min)"
+  case ilfordGentle               = "Ilford Gentle (4 inv start, 2 inv / 5s every min)"
+  case kodakStandard              = "Kodak Standard (5 inv / 5s every 30s)"
+  case kodakTMax                  = "Kodak T-Max (7 inv start, 5 inv / 5s every 30s)"
+  case kodakFixerHCA              = "Kodak Fixer / HCA (30s initial + 5s every 30s)"
+  case kodakInitial30Then60s      = "Kodak / Fuji / Foma (30s initial + 5s every min)"
+  case alkalineFixerGentle        = "Alkaline Fixer TF-4/TF-5 (30s initial + 5s every min)"
+  case pmkPyro15s                 = "PMK / Pyro / Toner (30s initial + 2 inv every 15s)"
+  case gentleEveryMinute          = "Gentle Acutance / HCA (1 inv / 5s every min)"
+  case minimalEveryThreeMin       = "Minimal Agitation (30s initial + 2 inv every 3 min)"
+  case semiStand                  = "Semi-Stand (30s start + midpoint)"
+  case semiStandTwoCycle          = "Semi-Stand 2-Cycle (60s start + 1/3 & 2/3 marks)"
+  case trueStand                  = "True Stand (60s start, then undisturbed)"
+  case waterRinseFillDump         = "Water Rinse Fill & Dump (Continuous)"
+  case modifiedIlfordWashStage1   = "Ilford Wash Stage 1 (5 inv before 5m stand)"
+  case modifiedIlfordWashStage2   = "Ilford Wash Stage 2 (10 inv before 5m stand)"
+  case modifiedIlfordWashStage3   = "Ilford Wash Stage 3 (20 inv before 5m stand)"
+  case kodakFillDumpWash          = "Kodak Fill & Dump Wash (Drain & refill every min)"
+  case runningWater               = "Running Water Flow"
+  case gentleSwirlNoInversion     = "Gentle Swirl Only (No Inversion)"
+  case wettingAgentSwirlThenSoak  = "Wetting Agent (10s gentle swirl, then soak)"
 
   var id: String { rawValue }
 
@@ -168,26 +183,50 @@ enum StepAgitationCadence: String, CaseIterable, Identifiable, Codable {
       return "Continuous Inversion — Constant gentle inversion throughout the stage"
     case .initialContinuousThenRest:
       return "30s Initial, Then Rest — 30 seconds continuous gentle agitation at start, then rest"
+    case .initial15sThenRest:
+      return "15s Initial, Then Rest — 15 seconds continuous gentle agitation at start, then rest"
     case .ilfordStandard:
       return "Ilford Standard — 4 inversions in 10s at start, then 4 inversions in 10s every minute thereafter"
+    case .ilfordGentle:
+      return "Ilford Gentle — 4 inversions in 10s at start, then 2 gentle inversions in 5s every minute"
     case .kodakStandard:
       return "Kodak Standard — 5 inversions in 5s at start, then 5 inversions in 5s every 30 seconds thereafter"
     case .kodakTMax:
       return "Kodak T-Max — 7 inversions in 5s at start, then 5 inversions in 5s every 30 seconds thereafter"
+    case .kodakFixerHCA:
+      return "Kodak Fixer / HCA — 30s continuous agitation at start, then 5 inversions in 5s every 30 seconds"
+    case .kodakInitial30Then60s:
+      return "Kodak / Fuji / Foma — 30s continuous agitation at start, then 5 inversions in 5s every minute"
+    case .alkalineFixerGentle:
+      return "Alkaline Fixer (TF-4 / TF-5) — 30s gentle agitation at start, then 5 gentle inversions every minute"
+    case .pmkPyro15s:
+      return "PMK / Pyro / Toner — 30s continuous agitation at start, then 2 gentle inversions every 15 seconds"
     case .gentleEveryMinute:
       return "Gentle — 1 gentle inversion in 5s at start, then 1 gentle inversion in 5s every minute thereafter"
+    case .minimalEveryThreeMin:
+      return "Minimal Agitation — 30s gentle agitation at start, then 2 gentle inversions every 3 minutes"
     case .semiStand:
       return "Semi-Stand — 30s gentle agitation at start, then 1 gentle inversion at the halfway mark"
+    case .semiStandTwoCycle:
+      return "Semi-Stand 2-Cycle — 60s gentle agitation at start, then 2 gentle inversions at 1/3 and 2/3 marks"
+    case .trueStand:
+      return "True Stand — 60s gentle agitation at start, then leave tank undisturbed"
+    case .waterRinseFillDump:
+      return "Water Rinse Fill & Dump — Agitate continuously and exchange fresh tempered water"
     case .modifiedIlfordWashStage1:
       return "Modified Ilford Wash Stage 1 — 5 inversions before a 5-minute undisturbed diffusion stand"
     case .modifiedIlfordWashStage2:
       return "Modified Ilford Wash Stage 2 — 10 inversions before a 5-minute undisturbed diffusion stand"
     case .modifiedIlfordWashStage3:
       return "Modified Ilford Wash Stage 3 — 20 inversions before a 5-minute undisturbed diffusion stand"
+    case .kodakFillDumpWash:
+      return "Kodak Fill & Dump Wash — Invert continuously; drain and refill with fresh water every minute"
     case .runningWater:
       return "Running Water Flow — Maintain a steady, tempered water exchange throughout"
     case .gentleSwirlNoInversion:
       return "Gentle Swirl Only — Swirl reel gently; do not invert tank to avoid foaming"
+    case .wettingAgentSwirlThenSoak:
+      return "Wetting Agent Swirl & Soak — 10s gentle reel swirl at start, then let film soak undisturbed"
     }
   }
 
@@ -199,11 +238,19 @@ enum StepAgitationCadence: String, CaseIterable, Identifiable, Codable {
 
   static func from(protocolItem: AgitationProtocol) -> StepAgitationCadence {
     switch protocolItem {
-    case .ilfordStandard: return .ilfordStandard
-    case .kodakStandard:  return .kodakStandard
-    case .kodakTMax:      return .kodakTMax
-    case .continuous:     return .continuous
-    case .semiStand:      return .semiStand
+    case .ilfordStandard:        return .ilfordStandard
+    case .ilfordGentle:          return .ilfordGentle
+    case .kodakStandard:         return .kodakStandard
+    case .kodakTMax:             return .kodakTMax
+    case .kodakInitial30Then30s: return .kodakFixerHCA
+    case .kodakInitial30Then60s: return .kodakInitial30Then60s
+    case .pmkPyro15s:            return .pmkPyro15s
+    case .continuous:            return .continuous
+    case .gentleEveryMinute:     return .gentleEveryMinute
+    case .minimalEveryThreeMin:  return .minimalEveryThreeMin
+    case .semiStand:             return .semiStand
+    case .semiStandTwoCycle:     return .semiStandTwoCycle
+    case .trueStand:             return .trueStand
     }
   }
 }
@@ -231,16 +278,26 @@ struct WorkflowStep: Identifiable, Codable, Equatable {
   }
 }
 
-struct DevelopmentWorkflow: Identifiable, Codable, Equatable {
+struct ProcessTemplate: Identifiable, Codable, Equatable {
   var id: UUID
   var name: String
   var notes: String
-  var isBuiltIn: Bool
   var fixerPresetID: String
   var isTwoBathFixing: Bool
   var syncDeveloperFromActiveDataset: Bool
   var defaultPourOutWarningSeconds: Int
   var steps: [WorkflowStep]
+
+  enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case notes
+    case fixerPresetID
+    case isTwoBathFixing
+    case syncDeveloperFromActiveDataset
+    case defaultPourOutWarningSeconds
+    case steps
+  }
 
   var fixerPreset: FixerPreset {
     FixerCatalog.preset(for: fixerPresetID)

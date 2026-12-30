@@ -25,15 +25,21 @@
 //
 // Revision History:
 //
-//   28/12/2026  Paul Willmott - FilmWorkflowView.swift created for editing
-//                               .filmworkflow files (temperature sidebar,
-//                               per-temperature overrides & timer launch)
-//   28/12/2026  Paul Willmott - Bound Base Process Template picker, added
-//                               Fixer Chemistry catalog, Two-Bath Fixing toggle,
-//                               Pour-Out Warning & Cubic/Tabular step durations
-//   28/12/2026  Paul Willmott - Replaced large Add Temperature button with
-//                               compact + / - footer buttons & separated
-//                               Default EI and Arrhenius k onto separate rows
+//   28/12/2026  Paul Willmott - FilmWorkflowView.swift created as dedicated
+//                               editor for .filmworkflow documents with
+//                               temperature profiles, Arrhenius time helper,
+//                               base/per-temperature step editor & Timer launch
+//   28/12/2026  Paul Willmott - Removed Duplicate button from sidebar footer,
+//                               enabled reordering & editing of Developer step
+//                               note & pour-out warning, and added Fixer
+//                               Chemistry & Single/Two-Bath controls
+//   30/12/2026  Paul Willmott - Removed Base Process Template picker (workflows
+//                               are self-contained), added Number of Films &
+//                               Stock Developer Volume (mL), and squared +/-
+//                               sidebar footer buttons
+//   30/12/2026  Paul Willmott - Standardized .headline sidebar typography,
+//                               fixed wrapped TextField prompt labels, and
+//                               aligned Darkroom Timer window ID & tooltip
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -42,17 +48,18 @@ import AppKit
 struct FilmWorkflowView: View {
   @Bindable var store: ProjectStore
   let workflow: FilmWorkflowDocument
-  @Environment(\.openWindow) private var openWindow
 
+  @Environment(\.openWindow) private var openWindow
   @State private var showSidebar: Bool = true
   @State private var isEditingSteps: Bool = false
 
   private let temperaturesC: [Double] = stride(from: 15.0, through: 28.0, by: 0.5).map { $0 }
-  private let pourOutWarningOptions: [Int] = [0, 5, 10, 15, 20, 25, 30]
 
   var body: some View {
+    let activeProfile = workflow.activeProfile ?? workflow.temperatureProfiles.first
+
     VStack(spacing: 0) {
-      topHeaderBar
+      topActionBar(profile: activeProfile)
       Divider()
 
       HSplitView {
@@ -61,21 +68,17 @@ struct FilmWorkflowView: View {
             .frame(minWidth: 235, idealWidth: 265, maxWidth: 360)
         }
 
-        if let pIdx = workflow.activeProfileIndex,
-           workflow.temperatureProfiles.indices.contains(pIdx) {
-          temperatureDetailPane(profileIndex: pIdx)
-            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          Text("Add a temperature profile to configure this Film Workflow.")
-            .foregroundColor(.secondary)
+        if let profile = activeProfile {
+          profileDetailForm(profile: profile)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
     }
   }
 
-  private var topHeaderBar: some View {
-    let activeProfile = workflow.activeProfile
+  private func topActionBar(profile: FilmTemperatureProfile?) -> some View {
+    let grain = EmulsionGrainType.classify(filmStock: workflow.filmStock)
+
     return HStack(spacing: 10) {
       Button {
         withAnimation(.easeInOut(duration: 0.15)) { showSidebar.toggle() }
@@ -88,16 +91,22 @@ struct FilmWorkflowView: View {
         .font(.caption.weight(.semibold))
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(Color.accentColor.opacity(0.14))
-        .foregroundColor(.accentColor)
+        .background(Color.teal.opacity(0.16))
+        .foregroundColor(.teal)
         .cornerRadius(5)
 
       Text(workflow.filmStock)
         .font(.headline)
         .lineLimit(1)
 
-      if let profile = activeProfile {
-        Text("•  \(workflow.developer)  •  \(profile.formattedTemp) (\(profile.devTime))")
+      if let profile {
+        let effectiveEI = profile.effectiveEI(documentEI: workflow.defaultEI)
+        Text("•  EI \(effectiveEI)  •  \(workflow.developer)  •  \(profile.devTime) @ \(profile.formattedTemp)")
+          .font(.subheadline)
+          .foregroundColor(.secondary)
+          .lineLimit(1)
+      } else {
+        Text("•  \(grain.rawValue)")
           .font(.subheadline)
           .foregroundColor(.secondary)
           .lineLimit(1)
@@ -105,93 +114,85 @@ struct FilmWorkflowView: View {
 
       Spacer(minLength: 0)
 
-      if let profile = activeProfile {
+      if let profile {
         Button {
-          store.launchDarkroomTimer(with: workflow.makeLaunchContext(for: profile))
-          openWindow(id: "dev-assistant")
+          let context = workflow.makeLaunchContext(for: profile)
+          store.launchDarkroomTimer(with: context)
+          openWindow(id: "darkroom-timer")
         } label: {
-          Label("Run Darkroom Timer…", systemImage: "timer")
+          Label("Start Darkroom Timer…", systemImage: "timer")
             .font(.caption.weight(.semibold))
         }
         .buttonStyle(.borderedProminent)
-        .help("Open Darkroom Development Assistant with \(profile.formattedTemp) settings")
+        .help("Open Darkroom Timer with \(profile.formattedTemp) parameters and steps")
       }
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 8)
   }
-
   private var temperatureSidebar: some View {
-    let sortedProfiles = workflow.temperatureProfiles.sorted { $0.temperatureC < $1.temperatureC }
-
-    return VStack(alignment: .leading, spacing: 0) {
+    VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text("FILM WORKFLOW")
-            .font(.caption2.bold())
-            .foregroundColor(.secondary)
+          Text("Film Workflow")
+            .font(.headline)
           Spacer()
           if store.hasUnsavedChanges {
             Text("Edited")
-              .font(.caption2)
+              .font(.caption)
               .foregroundColor(.orange)
           }
         }
 
         TextField("Workflow Name", text: Binding(
           get: { workflow.name },
-          set: { newVal in store.updateFilmWorkflow { $0.name = newVal } }
+          set: { newVal in
+            store.updateFilmWorkflow { $0.name = newVal }
+          }
         ))
         .textFieldStyle(.roundedBorder)
-        .font(.subheadline.weight(.semibold))
+        .font(.callout)
 
-        Text("\(workflow.filmStock) • EI \(workflow.defaultEI)")
+        Text(EmulsionGrainType.classify(filmStock: workflow.filmStock).rawValue)
           .font(.caption)
           .foregroundColor(.secondary)
-          .lineLimit(1)
-
-        Text(workflow.developer)
-          .font(.caption2)
-          .foregroundColor(.secondary)
-          .lineLimit(1)
       }
-      .padding(10)
+      .padding(12)
 
       Divider()
 
       HStack {
-        Text("TEMPERATURES (\(sortedProfiles.count))")
-          .font(.caption2.bold())
-          .foregroundColor(.secondary)
+        Text("Temperatures (\(workflow.temperatureProfiles.count))")
+          .font(.headline)
         Spacer()
       }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 6)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
 
       List {
-        ForEach(sortedProfiles) { profile in
-          let isSelected = profile.id == workflow.activeTemperatureID
+        ForEach(workflow.temperatureProfiles) { profile in
+          let isSelected = profile.id == (workflow.activeProfile?.id ?? workflow.activeTemperatureID)
+          let effectiveEI = profile.effectiveEI(documentEI: workflow.defaultEI)
+
           HStack(spacing: 8) {
             Image(systemName: "thermometer.medium")
-              .font(.caption)
-              .foregroundColor(isSelected ? .accentColor : .secondary)
+              .foregroundColor(isSelected ? .teal : .secondary)
 
             VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 6) {
+              HStack(spacing: 5) {
                 Text(profile.formattedTemp)
-                  .font(.callout.monospacedDigit().weight(isSelected ? .bold : .semibold))
-                Text("—  \(profile.devTime)")
-                  .font(.callout.monospacedDigit())
-                  .foregroundColor(.secondary)
-                if profile.hasStepOverrides || profile.ratedEI != nil {
+                  .font(.callout.monospacedDigit().weight(isSelected ? .semibold : .medium))
+                Text("•  \(profile.devTime)")
+                  .font(.callout.monospacedDigit().weight(isSelected ? .semibold : .regular))
+                if profile.hasStepOverrides {
                   Image(systemName: "slider.horizontal.3")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundColor(.orange)
-                    .help("Contains temperature-specific overrides")
+                    .help("Custom step overrides active for \(profile.formattedTemp)")
                 }
               }
-              Text(profile.agitation.rawValue)
-                .font(.caption2)
+              Text("EI \(effectiveEI) • \(profile.agitation.rawValue)")
+                .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             }
@@ -221,21 +222,33 @@ struct FilmWorkflowView: View {
 
       Divider()
 
-      HStack(spacing: 8) {
+      HStack(spacing: 6) {
         Button {
           store.addTemperatureProfile()
         } label: {
           Image(systemName: "plus")
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
         }
-        .help("Add Temperature Profile")
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 5))
+        .controlSize(.small)
+        .help("Add Temperature Profile (clones nearest temperature workflow)")
 
         Button {
-          store.deleteTemperatureProfile(workflow.activeTemperatureID)
+          if let active = workflow.activeProfile {
+            store.deleteTemperatureProfile(active.id)
+          }
         } label: {
           Image(systemName: "minus")
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 5))
+        .controlSize(.small)
         .disabled(workflow.temperatureProfiles.count <= 1)
-        .help("Remove Selected Temperature Profile")
+        .help("Delete Selected Temperature Profile")
 
         Spacer()
       }
@@ -244,156 +257,27 @@ struct FilmWorkflowView: View {
     }
     .background(Color(NSColor.controlBackgroundColor))
   }
-  @ViewBuilder
-  private func temperatureDetailPane(profileIndex pIdx: Int) -> some View {
-    let profile = workflow.temperatureProfiles[pIdx]
-    let effectiveEI = profile.effectiveEI(documentEI: workflow.defaultEI)
-    let grain = EmulsionGrainType.classify(filmStock: workflow.filmStock)
+  private func profileDetailForm(profile: FilmTemperatureProfile) -> some View {
     let recommendation = DevelopmentTimeCatalog.recommend(
       filmStock: workflow.filmStock,
       developer: workflow.developer,
       temperatureC: profile.temperatureC,
-      testedEI: effectiveEI
+      testedEI: profile.effectiveEI(documentEI: workflow.defaultEI),
+      numberOfFilms: workflow.numberOfFilms,
+      stockVolumeML: workflow.stockDeveloperVolumeML
     )
-    let canApplyRecommendation = DevTimeFormatter.parseMinutes(from: recommendation.formattedTime) != nil
-      && !recommendation.formattedTime.contains("+")
-      && profile.devTime != recommendation.formattedTime
     let resolvedSteps = workflow.resolvedSteps(for: profile)
+    let totalProcessSeconds = resolvedSteps.reduce(0) { $0 + $1.durationSeconds }
+    let grain = EmulsionGrainType.classify(filmStock: workflow.filmStock)
 
-    Form {
-      Section("Film & Chemistry Defaults (Shared Across Workflow)") {
-        LabeledContent("Film Stock") {
-          FilmStockComboBox(selection: Binding(
-            get: { workflow.filmStock },
-            set: { val in
-              store.updateFilmWorkflow { $0.filmStock = val }
-            }
-          )) { preset in
-            store.updateFilmWorkflow { $0.defaultEI = preset.boxISO }
-          }
-          .frame(minWidth: 240, maxWidth: .infinity)
-        }
-
-        HStack(spacing: 6) {
-          Text("Emulsion Classification:")
-            .font(.caption)
-            .foregroundColor(.secondary)
-          Text(grain.rawValue)
-            .font(.caption.weight(.medium))
-            .foregroundColor(grain == .tabularGrain ? .orange : .secondary)
-        }
-
-        LabeledContent("Developer & Dilution") {
-          DeveloperComboBox(selection: Binding(
-            get: { workflow.developer },
-            set: { val in
-              store.updateFilmWorkflow {
-                $0.developer = val
-                $0.thermalConstantK = FilmWorkflowDocument.defaultThermalConstant(for: val)
-              }
-            }
-          ))
-          .frame(minWidth: 240, maxWidth: .infinity)
-        }
-
-        LabeledContent("Default EI") {
-          TextField("EI", value: Binding(
-            get: { workflow.defaultEI },
-            set: { val in store.updateFilmWorkflow { $0.defaultEI = max(6, val) } }
-          ), format: .number)
-          .textFieldStyle(.roundedBorder)
-          .monospacedDigit()
-          .frame(width: 82)
-        }
-
-        LabeledContent("Arrhenius k (°C⁻¹)") {
-          TextField("k", value: Binding(
-            get: { workflow.thermalConstantK },
-            set: { val in store.updateFilmWorkflow { $0.thermalConstantK = val } }
-          ), format: .number.precision(.fractionLength(4)))
-          .textFieldStyle(.roundedBorder)
-          .monospacedDigit()
-          .frame(width: 82)
-        }
-
-        Picker("Base Process Template", selection: Binding(
-          get: { workflow.baseTemplate },
-          set: { template in
-            store.updateFilmWorkflow { wf in
-              wf.baseTemplate = template
-              let built = template.buildSteps(pourOutWarningSeconds: wf.defaultPourOutWarningSeconds)
-              wf.fixerPresetID = built.fixerPresetID
-              wf.isTwoBathFixing = built.isTwoBathFixing
-              wf.baseSteps = built.steps
-            }
-          }
-        )) {
-          ForEach(FilmWorkflowPresetTemplate.allCases) { tpl in
-            Text(tpl.rawValue).tag(tpl)
-          }
-        }
-
-        Picker("Fixer Chemistry", selection: Binding(
-          get: { workflow.fixerPresetID },
-          set: { newFixerID in
-            store.updateFilmWorkflow { wf in
-              wf.fixerPresetID = newFixerID
-              wf.syncFixerSteps()
-            }
-          }
-        )) {
-          ForEach(FixerCatalogGroup.allCases, id: \.self) { group in
-            Section(group.rawValue) {
-              ForEach(FixerPreset.catalog.filter { $0.group == group }) { preset in
-                Text(preset.name).tag(preset.id)
-              }
-            }
-          }
-        }
-
-        Toggle("Two-Bath Archival Fixing (Bath 1 + Bath 2)", isOn: Binding(
-          get: { workflow.isTwoBathFixing },
-          set: { isTwoBath in
-            store.updateFilmWorkflow { wf in
-              wf.isTwoBathFixing = isTwoBath
-              wf.syncFixerSteps()
-            }
-          }
-        ))
-
-        if workflow.developer.lowercased().contains("pyro") && workflow.fixerPreset.chemistryClass.isAcidic {
-          Label("Advisory: Acidic fixer can strip Pyro image stain. Alkaline/Neutral TF-4, TF-5, TF-2, or TF-3 is recommended.", systemImage: "exclamationmark.triangle.fill")
-            .font(.caption)
-            .foregroundColor(.orange)
-        } else {
-          Text(workflow.fixerPreset.notes)
-            .font(.caption)
-            .foregroundColor(.secondary)
-        }
-
-        Picker("Default Pour-Out Warning", selection: Binding(
-          get: { workflow.defaultPourOutWarningSeconds },
-          set: { newWarn in
-            store.updateFilmWorkflow { wf in
-              wf.defaultPourOutWarningSeconds = newWarn
-              for idx in wf.baseSteps.indices {
-                wf.baseSteps[idx].pourOutWarningSeconds = newWarn
-              }
-            }
-          }
-        )) {
-          ForEach(pourOutWarningOptions, id: \.self) { secs in
-            Text(secs == 0 ? "Off" : "\(secs) seconds before end").tag(secs)
-          }
-        }
-      }
-      Section("Settings at \(profile.formattedTemp) (Temperature-Specific Overrides)") {
+    return Form {
+      Section("Temperature Profile (\(profile.formattedTemp))") {
         Picker("Solution Temperature", selection: Binding(
           get: { profile.temperatureC },
           set: { newTemp in
+            updateProfile(profile.id) { $0.temperatureC = newTemp }
             store.updateFilmWorkflow { wf in
-              guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-              wf.temperatureProfiles[pIdx].temperatureC = newTemp
+              wf.temperatureProfiles.sort { $0.temperatureC < $1.temperatureC }
             }
           }
         )) {
@@ -405,41 +289,6 @@ struct FilmWorkflowView: View {
           }
         }
 
-        LabeledContent("Rated / Calibrated EI") {
-          HStack(spacing: 8) {
-            TextField("EI", value: Binding(
-              get: { effectiveEI },
-              set: { newEI in
-                store.updateFilmWorkflow { wf in
-                  guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-                  wf.temperatureProfiles[pIdx].ratedEI = (newEI == wf.defaultEI) ? nil : max(6, newEI)
-                }
-              }
-            ), format: .number)
-            .textFieldStyle(.roundedBorder)
-            .monospacedDigit()
-            .frame(width: 76)
-
-            if profile.ratedEI != nil {
-              Text("(Overrides default EI \(workflow.defaultEI))")
-                .font(.caption)
-                .foregroundColor(.orange)
-
-              Button("Reset") {
-                store.updateFilmWorkflow { wf in
-                  guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-                  wf.temperatureProfiles[pIdx].ratedEI = nil
-                }
-              }
-              .controlSize(.small)
-            } else {
-              Text("(Inherits default EI \(workflow.defaultEI))")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            }
-          }
-        }
-
         LabeledContent("Development Time") {
           let current = DevTimeFormatter.components(from: profile.devTime)
 
@@ -447,9 +296,8 @@ struct FilmWorkflowView: View {
             Picker("Minutes", selection: Binding(
               get: { current.minutes },
               set: { newMin in
-                store.updateFilmWorkflow { wf in
-                  guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-                  wf.temperatureProfiles[pIdx].devTime = DevTimeFormatter.format(minutes: newMin, seconds: current.seconds)
+                updateProfile(profile.id) {
+                  $0.devTime = DevTimeFormatter.format(minutes: newMin, seconds: current.seconds)
                 }
               }
             )) {
@@ -467,9 +315,8 @@ struct FilmWorkflowView: View {
             Picker("Seconds", selection: Binding(
               get: { current.seconds },
               set: { newSec in
-                store.updateFilmWorkflow { wf in
-                  guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-                  wf.temperatureProfiles[pIdx].devTime = DevTimeFormatter.format(minutes: current.minutes, seconds: newSec)
+                updateProfile(profile.id) {
+                  $0.devTime = DevTimeFormatter.format(minutes: current.minutes, seconds: newSec)
                 }
               }
             )) {
@@ -482,25 +329,28 @@ struct FilmWorkflowView: View {
           }
         }
 
-        LabeledContent("Datasheet / Arrhenius Reference") {
+        LabeledContent("Datasheet Starting Time") {
           HStack(spacing: 8) {
             Text(recommendation.formattedTime)
               .font(.body.monospacedDigit().weight(.semibold))
               .foregroundColor(recommendation.hasWarning ? .orange : .primary)
 
-            if canApplyRecommendation {
-              Button("Apply") {
-                store.updateFilmWorkflow { wf in
-                  guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-                  wf.temperatureProfiles[pIdx].devTime = recommendation.formattedTime
+            if DevTimeFormatter.parseMinutes(from: recommendation.formattedTime) != nil,
+               !recommendation.formattedTime.contains("+"),
+               profile.devTime != recommendation.formattedTime {
+              Button("Use Starting Time") {
+                updateProfile(profile.id) {
+                  $0.devTime = recommendation.formattedTime
                 }
               }
               .controlSize(.small)
+              .help("Set Development Time to the temperature-compensated manufacturer datasheet starting point")
             }
 
             Text(recommendation.provenanceTag)
               .font(.caption)
               .foregroundColor(.secondary)
+              .lineLimit(1)
           }
         }
 
@@ -521,279 +371,549 @@ struct FilmWorkflowView: View {
         Picker("Agitation Protocol", selection: Binding(
           get: { profile.agitation },
           set: { newAg in
-            store.updateFilmWorkflow { wf in
-              guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-              wf.temperatureProfiles[pIdx].agitation = newAg
-            }
+            updateProfile(profile.id) { $0.agitation = newAg }
           }
         )) {
-          ForEach(AgitationProtocol.allCases) { protocolItem in
-            Text(protocolItem.rawValue).tag(protocolItem)
+          ForEach(AgitationProtocol.allCases) { ag in
+            Text(ag.rawValue).tag(ag)
+          }
+        }
+
+        LabeledContent("EI Override at \(profile.formattedTemp)") {
+          HStack(spacing: 8) {
+            TextField("", value: Binding(
+              get: { profile.ratedEI },
+              set: { newEI in
+                updateProfile(profile.id) { $0.ratedEI = newEI }
+              }
+            ), format: .number, prompt: Text("\(workflow.defaultEI)"))
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .monospacedDigit()
+            .frame(width: 85)
+
+            if profile.ratedEI != nil {
+              Button("Use Default (\(workflow.defaultEI))") {
+                updateProfile(profile.id) { $0.ratedEI = nil }
+              }
+              .controlSize(.small)
+            } else {
+              Text("Using workflow default EI \(workflow.defaultEI)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize()
+            }
           }
         }
 
         TextField("Temperature Notes", text: Binding(
           get: { profile.notes },
           set: { newNotes in
-            store.updateFilmWorkflow { wf in
-              guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-              wf.temperatureProfiles[pIdx].notes = newNotes
+            updateProfile(profile.id) { $0.notes = newNotes }
+          }
+        ), prompt: Text("Optional push/pull or agitation notes for \(profile.formattedTemp)"))
+      }
+      Section("Film & Chemistry Defaults (Shared Across Workflow)") {
+        LabeledContent("Film Stock") {
+          FilmStockComboBox(selection: Binding(
+            get: { workflow.filmStock },
+            set: { newStock in
+              store.updateFilmWorkflow { $0.filmStock = newStock }
+            }
+          )) { preset in
+            store.updateFilmWorkflow { $0.defaultEI = preset.boxISO }
+          }
+          .frame(minWidth: 220, maxWidth: .infinity)
+        }
+
+        LabeledContent("Default Calibrated EI") {
+          TextField("", value: Binding(
+            get: { workflow.defaultEI },
+            set: { newEI in
+              store.updateFilmWorkflow { $0.defaultEI = max(6, newEI) }
+            }
+          ), format: .number)
+          .labelsHidden()
+          .textFieldStyle(.roundedBorder)
+          .monospacedDigit()
+          .frame(width: 85)
+        }
+
+        LabeledContent("Developer & Dilution") {
+          DeveloperComboBox(selection: Binding(
+            get: { workflow.developer },
+            set: { newDev in
+              store.updateFilmWorkflow {
+                $0.developer = newDev
+                $0.thermalConstantK = FilmWorkflowDocument.defaultThermalConstant(for: newDev)
+              }
+            }
+          ))
+          .frame(minWidth: 220, maxWidth: .infinity)
+        }
+
+        LabeledContent("Number of Films") {
+          HStack(spacing: 8) {
+            TextField("", value: Binding(
+              get: { workflow.numberOfFilms },
+              set: { newVal in
+                store.updateFilmWorkflow { $0.numberOfFilms = min(20, max(1, newVal)) }
+              }
+            ), format: .number)
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .monospacedDigit()
+            .frame(width: 64)
+
+            Stepper("", value: Binding(
+              get: { workflow.numberOfFilms },
+              set: { newVal in
+                store.updateFilmWorkflow { $0.numberOfFilms = min(20, max(1, newVal)) }
+              }
+            ), in: 1...20)
+            .labelsHidden()
+
+            Text(workflow.numberOfFilms == 1 ? "1 roll / sheet batch" : "\(workflow.numberOfFilms) rolls (80 sq. in. each)")
+              .font(.caption)
+              .foregroundColor(.secondary)
+              .fixedSize()
+          }
+        }
+
+        LabeledContent("Stock Developer Volume") {
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+              TextField("", value: Binding(
+                get: { workflow.stockDeveloperVolumeML },
+                set: { newVal in
+                  store.updateFilmWorkflow { $0.stockDeveloperVolumeML = min(10000, max(1, newVal)) }
+                }
+              ), format: .number)
+              .labelsHidden()
+              .textFieldStyle(.roundedBorder)
+              .monospacedDigit()
+              .frame(width: 82)
+
+              Text("mL stock")
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .fixedSize()
+
+              Text(String(format: "(%.0f mL / film)", workflow.stockVolumePerFilmML))
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundColor(.secondary)
+                .fixedSize()
+            }
+
+            if let workingML = workflow.estimatedWorkingVolumeML {
+              let waterML = max(0, workingML - workflow.stockDeveloperVolumeML)
+              if waterML > 0.5 {
+                Text(String(format: "Working solution: %.0f mL stock + %.0f mL water = %.0f mL total", workflow.stockDeveloperVolumeML, waterML, workingML))
+                  .font(.caption)
+                  .foregroundColor(.secondary)
+              } else {
+                Text(String(format: "Working solution: %.0f mL undiluted stock", workflow.stockDeveloperVolumeML))
+                  .font(.caption)
+                  .foregroundColor(.secondary)
+              }
             }
           }
-        ), prompt: Text("Optional darkroom notes for \(profile.formattedTemp)"))
+        }
+
+        LabeledContent("Thermal Constant (k)") {
+          HStack(spacing: 8) {
+            TextField("", value: Binding(
+              get: { workflow.thermalConstantK },
+              set: { newK in
+                store.updateFilmWorkflow { $0.thermalConstantK = max(0.01, min(0.25, newK)) }
+              }
+            ), format: .number.precision(.fractionLength(4)))
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .monospacedDigit()
+            .frame(width: 85)
+
+            Text("°C⁻¹  (Q₁₀ = \(String(format: "%.2f", exp(10.0 * workflow.thermalConstantK)))×)")
+              .font(.caption)
+              .foregroundColor(.secondary)
+              .fixedSize()
+          }
+        }
+
+        TextField("Workflow Notes", text: Binding(
+          get: { workflow.notes },
+          set: { newNotes in
+            store.updateFilmWorkflow { $0.notes = newNotes }
+          }
+        ), prompt: Text("General film/developer handling notes"))
       }
+      Section("Fixer Chemistry & Bath Configuration") {
+        Picker("Fixer Chemistry", selection: Binding(
+          get: { workflow.fixerPresetID },
+          set: { newID in
+            store.updateFilmWorkflow { wf in
+              wf.fixerPresetID = newID
+              wf.syncFixerSteps()
+            }
+          }
+        )) {
+          ForEach(FixerCatalog.catalog) { preset in
+            Text(preset.name).tag(preset.id)
+          }
+        }
+
+        Toggle("Two-Bath Archival Fixing", isOn: Binding(
+          get: { workflow.isTwoBathFixing },
+          set: { isTwoBath in
+            store.updateFilmWorkflow { wf in
+              wf.isTwoBathFixing = isTwoBath
+              wf.syncFixerSteps()
+            }
+          }
+        ))
+
+        let fixer = workflow.fixerPreset
+        let singleSecs = grain == .tabularGrain ? fixer.tabularSingleBathSeconds : fixer.cubicSingleBathSeconds
+        let twoBathSecs = grain == .tabularGrain ? fixer.tabularTwoBathSecondsPerBath : fixer.cubicTwoBathSecondsPerBath
+        Text(
+          workflow.isTwoBathFixing
+            ? "\(fixer.chemistryClass.rawValue) • \(formatMMSS(twoBathSecs)) Bath 1 + \(formatMMSS(twoBathSecs)) Bath 2 for \(grain.rawValue)."
+            : "\(fixer.chemistryClass.rawValue) • \(formatMMSS(singleSecs)) single bath for \(grain.rawValue)."
+        )
+        .font(.caption)
+        .foregroundColor(.secondary)
+      }
+
       Section {
         HStack {
-          Text(profile.hasStepOverrides
-               ? "Using custom processing steps overridden specifically for \(profile.formattedTemp)."
-               : "Inheriting workflow base processing sequence (Developer step synced to \(profile.devTime)).")
-            .font(.caption)
-            .foregroundColor(profile.hasStepOverrides ? .orange : .secondary)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(
+              profile.hasStepOverrides
+                ? "Custom Step Sequence for \(profile.formattedTemp)"
+                : "Shared Workflow Step Sequence (Applied at \(profile.formattedTemp))"
+            )
+            .font(.callout.weight(.medium))
+
+            Text("Total process time: \(formatMMSS(totalProcessSeconds)) across \(resolvedSteps.count) stages")
+              .font(.caption)
+              .foregroundColor(.secondary)
+          }
 
           Spacer()
 
           if profile.hasStepOverrides {
-            Button("Reset to Base Steps") {
-              store.updateFilmWorkflow { wf in
-                guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-                wf.temperatureProfiles[pIdx].customSteps = nil
+            Button("Revert to Shared Steps") {
+              updateProfile(profile.id) { $0.customSteps = nil }
+            }
+            .controlSize(.small)
+          } else {
+            Button("Customize Steps for \(profile.formattedTemp)") {
+              let cloned = workflow.baseSteps.map { step in
+                var s = step
+                s.id = UUID()
+                return s
               }
+              updateProfile(profile.id) { $0.customSteps = cloned }
+              isEditingSteps = true
             }
             .controlSize(.small)
           }
 
-          Toggle(isOn: $isEditingSteps) {
-            Text(isEditingSteps ? "Done Editing" : "Customize Steps")
+          Button(isEditingSteps ? "Done Editing" : "Edit Steps…") {
+            isEditingSteps.toggle()
           }
-          .toggleStyle(.button)
           .controlSize(.small)
         }
 
-        if isEditingSteps {
-          editableStepsList(profileIndex: pIdx)
-        } else {
-          ForEach(Array(resolvedSteps.enumerated()), id: \.element.id) { idx, step in
-            HStack(spacing: 8) {
-              Text("\(idx + 1).")
-                .font(.caption.monospacedDigit().bold())
-                .foregroundColor(.secondary)
-                .frame(width: 18, alignment: .trailing)
+        ForEach(Array(resolvedSteps.enumerated()), id: \.element.id) { idx, step in
+          HStack(spacing: 10) {
+            Text("\(idx + 1).")
+              .font(.caption.monospacedDigit())
+              .foregroundColor(.secondary)
+              .frame(width: 22, alignment: .trailing)
 
-              VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
                 Text(step.title)
                   .font(.callout.weight(.medium))
-                Text(step.cadence.rawValue)
-                  .font(.caption2)
-                  .foregroundColor(.secondary)
+                if step.isEmulsionAdjusted {
+                  Text(grain.rawValue)
+                    .font(.caption)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.orange.opacity(0.15))
+                    .foregroundColor(.orange)
+                    .cornerRadius(4)
+                }
               }
-
-              Spacer()
-
-              if step.isEmulsionAdjusted {
-                Text("Tabular-adjusted")
-                  .font(.caption2)
-                  .foregroundColor(.orange)
-              }
-
-              Text(formatMMSS(step.durationSeconds))
-                .font(.callout.monospacedDigit().weight(.semibold))
+              Text(step.cadence.rawValue)
+                .font(.caption)
+                .foregroundColor(.secondary)
             }
-            .padding(.vertical, 2)
+
+            Spacer()
+
+            Text(formatMMSS(step.durationSeconds))
+              .font(.callout.monospacedDigit().weight(.semibold))
           }
+          .padding(.vertical, 2)
+        }
+
+        if isEditingSteps {
+          Divider()
+          stepListEditor(profile: profile)
         }
       } header: {
-        HStack {
-          Text("Darkroom Processing Sequence at \(profile.formattedTemp)")
-          if profile.hasStepOverrides {
-            Text("• Overridden")
-              .foregroundColor(.orange)
-          }
-        }
+        Text("Darkroom Processing Steps")
       }
     }
     .formStyle(.grouped)
     .controlSize(.regular)
   }
   @ViewBuilder
-  private func editableStepsList(profileIndex pIdx: Int) -> some View {
-    let steps = workflow.temperatureProfiles[pIdx].customSteps ?? workflow.baseSteps
-
-    ForEach(Array(steps.enumerated()), id: \.element.id) { stepIdx, step in
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 8) {
-          Text("\(stepIdx + 1).")
-            .font(.callout.monospacedDigit().bold())
-            .foregroundColor(.secondary)
-
-          TextField("Step Title", text: Binding(
-            get: { step.customTitle },
-            set: { newTitle in
-              mutateTemperatureSteps(profileIndex: pIdx) { $0[stepIdx].customTitle = newTitle }
-            }
-          ))
-          .textFieldStyle(.roundedBorder)
-
-          Spacer()
-
-          Button {
-            mutateTemperatureSteps(profileIndex: pIdx) { list in
-              guard stepIdx > 0 else { return }
-              let item = list.remove(at: stepIdx)
-              list.insert(item, at: stepIdx - 1)
-            }
-          } label: {
-            Image(systemName: "arrow.up")
-          }
-          .buttonStyle(.borderless)
-          .disabled(stepIdx == 0)
-
-          Button {
-            mutateTemperatureSteps(profileIndex: pIdx) { list in
-              guard stepIdx < list.count - 1 else { return }
-              let item = list.remove(at: stepIdx)
-              list.insert(item, at: stepIdx + 1)
-            }
-          } label: {
-            Image(systemName: "arrow.down")
-          }
-          .buttonStyle(.borderless)
-          .disabled(stepIdx >= steps.count - 1)
-
-          Button(role: .destructive) {
-            mutateTemperatureSteps(profileIndex: pIdx) { list in
-              guard list.count > 1 else { return }
-              list.remove(at: stepIdx)
-            }
-          } label: {
-            Image(systemName: "trash")
-          }
-          .buttonStyle(.borderless)
-          .disabled(steps.count <= 1)
-        }
-
-        let isTwoBathDev = steps.contains { $0.category == .developerBathB }
-        if step.category == .developerBathA && !isTwoBathDev {
-          Text("Developer duration & agitation automatically follow this temperature's Development Time and Agitation settings.")
-            .font(.caption)
-            .foregroundColor(.accentColor)
+  private func stepListEditor(profile: FilmTemperatureProfile) -> some View {
+    let stepsBinding: Binding<[WorkflowStep]> = Binding(
+      get: {
+        profile.customSteps ?? workflow.baseSteps
+      },
+      set: { updatedSteps in
+        if profile.customSteps != nil {
+          updateProfile(profile.id) { $0.customSteps = updatedSteps }
         } else {
-          HStack(spacing: 12) {
-            LabeledContent("Cubic-Grain") {
-              durationPicker(seconds: Binding(
-                get: { step.durationSeconds },
-                set: { newSec in
-                  mutateTemperatureSteps(profileIndex: pIdx) { $0[stepIdx].durationSeconds = newSec }
-                }
-              ))
-            }
+          store.updateFilmWorkflow { $0.baseSteps = updatedSteps }
+        }
+      }
+    )
 
-            if step.category == .fixerBath1 || step.category == .fixerBath2 || step.category == .finalWash {
-              LabeledContent("T-Max / Delta") {
-                durationPicker(seconds: Binding(
-                  get: { step.tabularGrainDurationSeconds ?? step.durationSeconds },
-                  set: { newTabSec in
-                    mutateTemperatureSteps(profileIndex: pIdx) { $0[stepIdx].tabularGrainDurationSeconds = newTabSec }
-                  }
-                ))
+    let currentSteps = stepsBinding.wrappedValue
+    let isTwoBathDev = currentSteps.contains { $0.category == .developerBathB }
+
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(
+          profile.hasStepOverrides
+            ? "Editing steps exclusively for \(profile.formattedTemp):"
+            : "Editing shared base steps for all temperatures:"
+        )
+        .font(.caption.weight(.semibold))
+        .foregroundColor(.accentColor)
+
+        Spacer()
+
+        Button {
+          var updated = stepsBinding.wrappedValue
+          updated.append(WorkflowStep(
+            id: UUID(),
+            category: .interimRinse,
+            customTitle: "Water Rinse",
+            durationSeconds: 60,
+            tabularGrainDurationSeconds: nil,
+            cadence: .continuous,
+            pourOutWarningSeconds: workflow.defaultPourOutWarningSeconds,
+            note: ""
+          ))
+          stepsBinding.wrappedValue = updated
+        } label: {
+          Label("Add Step", systemImage: "plus")
+            .font(.caption)
+        }
+        .controlSize(.small)
+      }
+
+      ForEach(Array(currentSteps.enumerated()), id: \.element.id) { idx, step in
+        let isSyncedDev = (step.category == .developerBathA && !isTwoBathDev)
+
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 8) {
+            Text("\(idx + 1).")
+              .font(.caption.monospacedDigit().bold())
+              .foregroundColor(.secondary)
+
+            Picker("Stage", selection: Binding(
+              get: { step.category },
+              set: { newCat in
+                var list = stepsBinding.wrappedValue
+                guard list.indices.contains(idx) else { return }
+                list[idx].category = newCat
+                list[idx].customTitle = newCat.rawValue
+                list[idx].durationSeconds = newCat.defaultDurationSeconds
+                list[idx].tabularGrainDurationSeconds = newCat.defaultTabularDurationSeconds
+                list[idx].cadence = newCat.defaultCadence
+                stepsBinding.wrappedValue = list
+              }
+            )) {
+              ForEach(WorkflowStepCategory.allCases) { cat in
+                Text(cat.rawValue).tag(cat)
               }
             }
-          }
+            .labelsHidden()
+            .frame(width: 175)
+            .disabled(isSyncedDev)
 
-          Picker("Agitation", selection: Binding(
-            get: { step.cadence },
-            set: { newCadence in
-              mutateTemperatureSteps(profileIndex: pIdx) { $0[stepIdx].cadence = newCadence }
+            if isSyncedDev {
+              Text("\(workflow.developer) (Synced with \(profile.formattedTemp))")
+                .font(.caption.weight(.medium))
+                .foregroundColor(.secondary)
+            } else {
+              TextField("Step Title", text: Binding(
+                get: { step.customTitle },
+                set: { newTitle in
+                  var list = stepsBinding.wrappedValue
+                  guard list.indices.contains(idx) else { return }
+                  list[idx].customTitle = newTitle
+                  stepsBinding.wrappedValue = list
+                }
+              ))
+              .textFieldStyle(.roundedBorder)
             }
-          )) {
-            ForEach(StepAgitationCadence.allCases) { cadence in
-              Text(cadence.rawValue).tag(cadence)
+
+            Spacer()
+
+            Button {
+              var list = stepsBinding.wrappedValue
+              guard idx > 0, list.indices.contains(idx) else { return }
+              list.swapAt(idx, idx - 1)
+              stepsBinding.wrappedValue = list
+            } label: {
+              Image(systemName: "arrow.up")
+            }
+            .buttonStyle(.borderless)
+            .disabled(idx == 0)
+
+            Button {
+              var list = stepsBinding.wrappedValue
+              guard idx + 1 < list.count else { return }
+              list.swapAt(idx, idx + 1)
+              stepsBinding.wrappedValue = list
+            } label: {
+              Image(systemName: "arrow.down")
+            }
+            .buttonStyle(.borderless)
+            .disabled(idx + 1 >= currentSteps.count)
+
+            Button(role: .destructive) {
+              var list = stepsBinding.wrappedValue
+              guard list.count > 1, list.indices.contains(idx) else { return }
+              list.remove(at: idx)
+              stepsBinding.wrappedValue = list
+            } label: {
+              Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .disabled(isSyncedDev || currentSteps.count <= 1)
+          }
+
+          HStack(spacing: 12) {
+            if isSyncedDev {
+              Text("Duration & Agitation synced to \(profile.formattedTemp) (\(profile.devTime))")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            } else {
+              HStack(spacing: 4) {
+                Text("Duration:")
+                  .font(.caption)
+                  .foregroundColor(.secondary)
+                Picker("Min", selection: Binding(
+                  get: { step.durationSeconds / 60 },
+                  set: { newM in
+                    var list = stepsBinding.wrappedValue
+                    guard list.indices.contains(idx) else { return }
+                    let s = list[idx].durationSeconds % 60
+                    list[idx].durationSeconds = max(5, newM * 60 + s)
+                    stepsBinding.wrappedValue = list
+                  }
+                )) {
+                  ForEach(0..<60, id: \.self) { m in
+                    Text(String(format: "%02dm", m)).tag(m)
+                  }
+                }
+                .labelsHidden()
+                .frame(width: 68)
+
+                Picker("Sec", selection: Binding(
+                  get: { step.durationSeconds % 60 },
+                  set: { newS in
+                    var list = stepsBinding.wrappedValue
+                    guard list.indices.contains(idx) else { return }
+                    let m = list[idx].durationSeconds / 60
+                    list[idx].durationSeconds = max(5, m * 60 + newS)
+                    stepsBinding.wrappedValue = list
+                  }
+                )) {
+                  ForEach(0..<60, id: \.self) { s in
+                    Text(String(format: "%02ds", s)).tag(s)
+                  }
+                }
+                .labelsHidden()
+                .frame(width: 68)
+              }
+
+              Picker("Cadence", selection: Binding(
+                get: { step.cadence },
+                set: { newCad in
+                  var list = stepsBinding.wrappedValue
+                  guard list.indices.contains(idx) else { return }
+                  list[idx].cadence = newCad
+                  stepsBinding.wrappedValue = list
+                }
+              )) {
+                ForEach(StepAgitationCadence.allCases) { cad in
+                  Text(cad.rawValue).tag(cad)
+                }
+              }
+              .labelsHidden()
+              .frame(maxWidth: 230)
+            }
+
+            Spacer()
+
+            HStack(spacing: 4) {
+              Text("Warn:")
+                .font(.caption)
+                .foregroundColor(.secondary)
+              Picker("Warn", selection: Binding(
+                get: { step.pourOutWarningSeconds },
+                set: { newWarn in
+                  var list = stepsBinding.wrappedValue
+                  guard list.indices.contains(idx) else { return }
+                  list[idx].pourOutWarningSeconds = newWarn
+                  stepsBinding.wrappedValue = list
+                }
+              )) {
+                ForEach([0, 5, 10, 15, 20, 30, 45, 60], id: \.self) { sec in
+                  Text("\(sec)s").tag(sec)
+                }
+              }
+              .labelsHidden()
+              .frame(width: 66)
             }
           }
-        }
 
-        Picker("Pour-Out Warning", selection: Binding(
-          get: { step.pourOutWarningSeconds },
-          set: { newWarn in
-            mutateTemperatureSteps(profileIndex: pIdx) { $0[stepIdx].pourOutWarningSeconds = newWarn }
-          }
-        )) {
-          ForEach(pourOutWarningOptions, id: \.self) { secs in
-            Text(secs == 0 ? "Off" : "\(secs)s before end").tag(secs)
-          }
+          TextField("Darkroom Note", text: Binding(
+            get: { step.note },
+            set: { newNote in
+              var list = stepsBinding.wrappedValue
+              guard list.indices.contains(idx) else { return }
+              list[idx].note = newNote
+              stepsBinding.wrappedValue = list
+            }
+          ), prompt: Text("Optional spoken/displayed step note"))
+          .textFieldStyle(.roundedBorder)
+          .font(.caption)
         }
-
-        TextField("Step Note / Voice Cue", text: Binding(
-          get: { step.note },
-          set: { newNote in
-            mutateTemperatureSteps(profileIndex: pIdx) { $0[stepIdx].note = newNote }
-          }
-        ))
-        .font(.caption)
-        .textFieldStyle(.roundedBorder)
+        .padding(8)
+        .background(
+          RoundedRectangle(cornerRadius: 6)
+            .fill(Color(NSColor.controlBackgroundColor))
+        )
       }
-      .padding(.vertical, 4)
-    }
-
-    Menu {
-      ForEach(WorkflowStepCategory.allCases) { cat in
-        Button(cat.rawValue) {
-          mutateTemperatureSteps(profileIndex: pIdx) { list in
-            list.append(WorkflowStep(
-              id: UUID(),
-              category: cat,
-              customTitle: cat.rawValue,
-              durationSeconds: cat.defaultDurationSeconds,
-              tabularGrainDurationSeconds: cat.defaultTabularDurationSeconds,
-              cadence: cat.defaultCadence,
-              pourOutWarningSeconds: workflow.defaultPourOutWarningSeconds,
-              note: cat.defaultNote
-            ))
-          }
-        }
-      }
-    } label: {
-      Label("Add Step for \(workflow.temperatureProfiles[pIdx].formattedTemp)…", systemImage: "plus.circle")
     }
   }
 
-  private func mutateTemperatureSteps(profileIndex pIdx: Int, _ transform: (inout [WorkflowStep]) -> Void) {
+  private func updateProfile(_ id: UUID, _ transform: (inout FilmTemperatureProfile) -> Void) {
     store.updateFilmWorkflow { wf in
-      guard wf.temperatureProfiles.indices.contains(pIdx) else { return }
-      var current = wf.temperatureProfiles[pIdx].customSteps ?? wf.baseSteps.map { step in
-        var copy = step
-        copy.id = UUID()
-        return copy
-      }
-      transform(&current)
-      wf.temperatureProfiles[pIdx].customSteps = current
-    }
-  }
-
-  private func durationPicker(seconds: Binding<Int>) -> some View {
-    let mins = seconds.wrappedValue / 60
-    let secs = seconds.wrappedValue % 60
-    return HStack(spacing: 4) {
-      Picker("Min", selection: Binding(
-        get: { mins },
-        set: { newM in seconds.wrappedValue = max(5, (newM * 60) + secs) }
-      )) {
-        ForEach(0..<60, id: \.self) { m in
-          Text(String(format: "%02dm", m)).tag(m)
-        }
-      }
-      .labelsHidden()
-      .frame(width: 68)
-
-      Picker("Sec", selection: Binding(
-        get: { secs },
-        set: { newS in seconds.wrappedValue = max(5, (mins * 60) + newS) }
-      )) {
-        ForEach(stride(from: 0, to: 60, by: 5).map { $0 }, id: \.self) { s in
-          Text(String(format: "%02ds", s)).tag(s)
-        }
-      }
-      .labelsHidden()
-      .frame(width: 68)
+      guard let idx = wf.temperatureProfiles.firstIndex(where: { $0.id == id }) else { return }
+      transform(&wf.temperatureProfiles[idx])
     }
   }
 

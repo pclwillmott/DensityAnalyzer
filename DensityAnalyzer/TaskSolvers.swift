@@ -27,6 +27,8 @@
 //
 //   27/12/2026  Paul Willmott - TaskSolvers.swift created for Ilford G-bar,
 //                               Temperature k, and ISO 6 Film Speed tasks
+//   30/12/2026  Paul Willmott - Updated solveIlfordDevelopmentTime to use
+//                               EnlargerTarget after removing IlfordGBarTarget
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -38,7 +40,7 @@ enum TaskSolvers {
     currentTimeMMSS: String,
     currentGBar: Double?,
     pinnedTests: [PinnedCurveTest],
-    target: IlfordGBarTarget
+    target: EnlargerTarget
   ) -> DevTimeRecommendation? {
     let targetG = target.targetGBar
     var samples: [(time: Double, gBar: Double)] = pinnedTests.compactMap { test in
@@ -253,4 +255,3 @@ enum TaskSolvers {
     )
   }
 }
-

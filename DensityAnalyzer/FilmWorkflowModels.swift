@@ -26,12 +26,18 @@
 // Revision History:
 //
 //   28/12/2026  Paul Willmott - FilmWorkflowModels.swift created for standalone
-//                               .filmworkflow documents combining film/dev
-//                               identity, temperature overrides & darkroom steps
-//   28/12/2026  Paul Willmott - Added baseTemplate tracking & applyFixerChemistry
-//                               for single/two-bath & tabular-grain fixer timing
-//   28/12/2026  Paul Willmott - Added NewFilmWorkflowConfiguration & make(from:)
-//                               for NewFilmWorkflowAssistantView
+//                               .filmworkflow files with per-temperature
+//                               times, EI overrides, step sequences & Timer
+//                               launch contexts
+//   28/12/2026  Paul Willmott - Added fixerPresetID, isTwoBathFixing,
+//                               syncFixerSteps(), defaultThermalConstant(for:)
+//                               & FilmWorkflowDocument.make(from:name:)
+//   30/12/2026  Paul Willmott - Made workflows self-contained (removed base
+//                               template link), added numberOfFilms &
+//                               stockDeveloperVolumeML with working volume
+//                               calculation & capacity advisory integration
+//   30/12/2026  Paul Willmott - Standardized ProcessTemplate naming & wired
+//                               makeFromCalibration to DensityAnalyzerEngine
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -39,114 +45,6 @@ import UniformTypeIdentifiers
 
 extension UTType {
   static let filmWorkflow = UTType(exportedAs: "com.densityanalyzer.filmworkflow", conformingTo: .json)
-}
-
-enum FilmWorkflowPresetTemplate: String, CaseIterable, Identifiable, Codable {
-  case standardIlford = "Standard B&W Tank (Acid Stop & Modified Ilford Wash)"
-  case archivalTwoBath = "Archival B&W (Two-Bath Fixer + Hypo Clear)"
-  case pyroStaining = "Staining / Pyro Process (Water Rinse + Alkaline TF-4)"
-  case twoBathDeveloper = "Two-Bath Developer (Diafine Bath A + Bath B)"
-
-  var id: String { rawValue }
-
-  var shortLabel: String {
-    switch self {
-    case .standardIlford:
-      return "Standard B&W Tank"
-    case .archivalTwoBath:
-      return "Archival Two-Bath"
-    case .pyroStaining:
-      return "Staining / Pyro Process"
-    case .twoBathDeveloper:
-      return "Two-Bath Developer"
-    }
-  }
-
-  func buildSteps(pourOutWarningSeconds: Int = 10) -> (
-    fixerPresetID: String,
-    isTwoBathFixing: Bool,
-    steps: [WorkflowStep]
-  ) {
-    let ilfordRapid = FixerCatalog.preset(for: "ilford_rapid")
-    let tf4 = FixerCatalog.preset(for: "tf4_alkaline_rapid")
-
-    switch self {
-    case .standardIlford:
-      return (
-        ilfordRapid.id,
-        false,
-        DevelopmentWorkflowStore.standardSteps(
-          includePreSoak: false,
-          useWaterStop: false,
-          fixer: ilfordRapid,
-          twoBathFix: false,
-          includeHypoClear: false,
-          useModifiedIlfordWash: true,
-          pourOutWarningSeconds: pourOutWarningSeconds
-        )
-      )
-
-    case .archivalTwoBath:
-      return (
-        ilfordRapid.id,
-        true,
-        DevelopmentWorkflowStore.standardSteps(
-          includePreSoak: false,
-          useWaterStop: false,
-          fixer: ilfordRapid,
-          twoBathFix: true,
-          includeHypoClear: true,
-          useModifiedIlfordWash: false,
-          pourOutWarningSeconds: pourOutWarningSeconds
-        )
-      )
-
-    case .pyroStaining:
-      return (
-        tf4.id,
-        false,
-        DevelopmentWorkflowStore.standardSteps(
-          includePreSoak: true,
-          useWaterStop: true,
-          fixer: tf4,
-          twoBathFix: false,
-          includeHypoClear: false,
-          useModifiedIlfordWash: true,
-          pourOutWarningSeconds: pourOutWarningSeconds
-        )
-      )
-
-    case .twoBathDeveloper:
-      var steps = DevelopmentWorkflowStore.standardSteps(
-        includePreSoak: false,
-        useWaterStop: true,
-        fixer: ilfordRapid,
-        twoBathFix: false,
-        includeHypoClear: false,
-        useModifiedIlfordWash: true,
-        pourOutWarningSeconds: pourOutWarningSeconds
-      )
-      if let devIdx = steps.firstIndex(where: { $0.category == .developerBathA }) {
-        steps[devIdx].customTitle = "Diafine Bath A"
-        steps[devIdx].durationSeconds = 180
-        steps[devIdx].cadence = .gentleEveryMinute
-        steps.insert(
-          WorkflowStep(
-            id: UUID(),
-            category: .developerBathB,
-            customTitle: "Diafine Bath B",
-            durationSeconds: 180,
-            tabularGrainDurationSeconds: nil,
-            cadence: .gentleEveryMinute,
-            pourOutWarningSeconds: pourOutWarningSeconds,
-            note: "Do NOT water-rinse between Bath A and Bath B."
-          ),
-          at: devIdx + 1
-        )
-      }
-      return (ilfordRapid.id, false, steps)
-    }
-  }
 }
 
 struct FilmTemperatureProfile: Identifiable, Codable, Equatable {
@@ -171,20 +69,38 @@ struct FilmTemperatureProfile: Identifiable, Codable, Equatable {
   func effectiveEI(documentEI: Int) -> Int {
     ratedEI ?? documentEI
   }
+}
 
-  func effectiveSteps(documentSteps: [WorkflowStep]) -> [WorkflowStep] {
-    customSteps ?? documentSteps
+struct FilmWorkflowLaunchContext: Equatable {
+  let workflowID: UUID
+  let workflowName: String
+  let profileID: UUID
+  let filmStock: String
+  let grainType: EmulsionGrainType
+  let ratedEI: Int
+  let developer: String
+  let devTime: String
+  let temperatureC: Double
+  let agitation: AgitationProtocol
+  let steps: [ResolvedWorkflowStep]
+
+  var formattedTemp: String {
+    temperatureC.truncatingRemainder(dividingBy: 1) == 0
+      ? String(format: "%.0f°C", temperatureC)
+      : String(format: "%.1f°C", temperatureC)
   }
 }
+
 struct FilmWorkflowDocument: Identifiable, Codable, Equatable {
   var id: UUID
   var name: String
   var filmStock: String
   var defaultEI: Int
   var developer: String
+  var numberOfFilms: Int
+  var stockDeveloperVolumeML: Double
   var thermalConstantK: Double
   var notes: String
-  var baseTemplate: FilmWorkflowPresetTemplate
   var fixerPresetID: String
   var isTwoBathFixing: Bool
   var defaultPourOutWarningSeconds: Int
@@ -192,88 +108,195 @@ struct FilmWorkflowDocument: Identifiable, Codable, Equatable {
   var activeTemperatureID: UUID
   var temperatureProfiles: [FilmTemperatureProfile]
 
+  enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case filmStock
+    case defaultEI
+    case developer
+    case numberOfFilms
+    case stockDeveloperVolumeML
+    case thermalConstantK
+    case notes
+    case fixerPresetID
+    case isTwoBathFixing
+    case defaultPourOutWarningSeconds
+    case baseSteps
+    case activeTemperatureID
+    case temperatureProfiles
+  }
+  init(
+    id: UUID,
+    name: String,
+    filmStock: String,
+    defaultEI: Int,
+    developer: String,
+    numberOfFilms: Int = 1,
+    stockDeveloperVolumeML: Double = 250.0,
+    thermalConstantK: Double,
+    notes: String,
+    fixerPresetID: String,
+    isTwoBathFixing: Bool,
+    defaultPourOutWarningSeconds: Int,
+    baseSteps: [WorkflowStep],
+    activeTemperatureID: UUID,
+    temperatureProfiles: [FilmTemperatureProfile]
+  ) {
+    self.id = id
+    self.name = name
+    self.filmStock = filmStock
+    self.defaultEI = defaultEI
+    self.developer = developer
+    self.numberOfFilms = numberOfFilms
+    self.stockDeveloperVolumeML = stockDeveloperVolumeML
+    self.thermalConstantK = thermalConstantK
+    self.notes = notes
+    self.fixerPresetID = fixerPresetID
+    self.isTwoBathFixing = isTwoBathFixing
+    self.defaultPourOutWarningSeconds = defaultPourOutWarningSeconds
+    self.baseSteps = baseSteps
+    self.activeTemperatureID = activeTemperatureID
+    self.temperatureProfiles = temperatureProfiles
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(UUID.self, forKey: .id)
+    name = try container.decode(String.self, forKey: .name)
+    filmStock = try container.decode(String.self, forKey: .filmStock)
+    defaultEI = try container.decode(Int.self, forKey: .defaultEI)
+    developer = try container.decode(String.self, forKey: .developer)
+    numberOfFilms = try container.decodeIfPresent(Int.self, forKey: .numberOfFilms) ?? 1
+    stockDeveloperVolumeML = try container.decodeIfPresent(Double.self, forKey: .stockDeveloperVolumeML) ?? 250.0
+    thermalConstantK = try container.decode(Double.self, forKey: .thermalConstantK)
+    notes = try container.decode(String.self, forKey: .notes)
+    fixerPresetID = try container.decode(String.self, forKey: .fixerPresetID)
+    isTwoBathFixing = try container.decode(Bool.self, forKey: .isTwoBathFixing)
+    defaultPourOutWarningSeconds = try container.decode(Int.self, forKey: .defaultPourOutWarningSeconds)
+    baseSteps = try container.decode([WorkflowStep].self, forKey: .baseSteps)
+    activeTemperatureID = try container.decode(UUID.self, forKey: .activeTemperatureID)
+    temperatureProfiles = try container.decode([FilmTemperatureProfile].self, forKey: .temperatureProfiles)
+  }
+
+  var stockVolumePerFilmML: Double {
+    stockDeveloperVolumeML / Double(max(1, numberOfFilms))
+  }
+
+  var estimatedWorkingVolumeML: Double? {
+    DevelopmentTimeCatalog.workingSolutionVolumeML(
+      developer: developer,
+      stockVolumeML: stockDeveloperVolumeML
+    )
+  }
+
   var fixerPreset: FixerPreset {
     FixerCatalog.preset(for: fixerPresetID)
   }
 
-  var activeProfileIndex: Int? {
-    temperatureProfiles.firstIndex(where: { $0.id == activeTemperatureID })
-      ?? (temperatureProfiles.isEmpty ? nil : 0)
-  }
-
   var activeProfile: FilmTemperatureProfile? {
-    guard let idx = activeProfileIndex else { return nil }
-    return temperatureProfiles[idx]
+    temperatureProfiles.first(where: { $0.id == activeTemperatureID }) ?? temperatureProfiles.first
   }
 
-  mutating func syncFixerSteps() {
-    let preset = fixerPreset
-    let warnSecs = defaultPourOutWarningSeconds
-    let insertAt = baseSteps.firstIndex { $0.category == .fixerBath1 } ?? baseSteps.count
-    baseSteps.removeAll { $0.category == .fixerBath1 || $0.category == .fixerBath2 }
+  func predictedTime(at temperatureC: Double) -> String {
+    let reference = temperatureProfiles.first(where: { abs($0.temperatureC - 20.0) < 0.05 })
+      ?? activeProfile
+      ?? temperatureProfiles.first
 
-    let replacement: [WorkflowStep]
-    if isTwoBathFixing {
-      replacement = [
-        WorkflowStep(
-          id: UUID(),
-          category: .fixerBath1,
-          customTitle: "\(preset.name) — Bath 1",
-          durationSeconds: preset.cubicTwoBathSecondsPerBath,
-          tabularGrainDurationSeconds: preset.tabularTwoBathSecondsPerBath,
-          cadence: .ilfordStandard,
-          pourOutWarningSeconds: warnSecs,
-          note: "First fixing bath removes ~95% of silver complexes."
-        ),
-        WorkflowStep(
-          id: UUID(),
-          category: .fixerBath2,
-          customTitle: "\(preset.name) — Bath 2",
-          durationSeconds: preset.cubicTwoBathSecondsPerBath,
-          tabularGrainDurationSeconds: preset.tabularTwoBathSecondsPerBath,
-          cadence: .ilfordStandard,
-          pourOutWarningSeconds: warnSecs,
-          note: "Second fresh archival fixing bath."
-        )
-      ]
-    } else {
-      replacement = [
-        WorkflowStep(
-          id: UUID(),
-          category: .fixerBath1,
-          customTitle: preset.name,
-          durationSeconds: preset.cubicSingleBathSeconds,
-          tabularGrainDurationSeconds: preset.tabularSingleBathSeconds,
-          cadence: .ilfordStandard,
-          pourOutWarningSeconds: warnSecs,
-          note: preset.notes
-        )
-      ]
+    if let ref = reference,
+       let baseMins = DevTimeFormatter.parseMinutes(from: ref.devTime),
+       baseMins > 0,
+       !ref.devTime.contains("+") {
+      let scaled = baseMins * exp(-thermalConstantK * (temperatureC - ref.temperatureC))
+      return DevTimeFormatter.formatMMSS(minutes: scaled, roundToFiveSeconds: true)
     }
 
-    let safeIdx = min(insertAt, baseSteps.count)
-    baseSteps.insert(contentsOf: replacement, at: safeIdx)
+    return DevelopmentTimeCatalog.recommend(
+      filmStock: filmStock,
+      developer: developer,
+      temperatureC: temperatureC,
+      testedEI: defaultEI,
+      numberOfFilms: numberOfFilms,
+      stockVolumeML: stockDeveloperVolumeML
+    ).formattedTime
+  }
+  mutating func syncFixerSteps() {
+    let preset = fixerPreset
+    let warnSec = defaultPourOutWarningSeconds
+    let chosenFixerCadence = ProcessTemplateStore.fixerCadence(for: preset)
+
+    func replaceFixer(in list: inout [WorkflowStep]) {
+      let insertIndex = list.firstIndex(where: { $0.category == .fixerBath1 }) ?? list.count
+      list.removeAll { $0.category == .fixerBath1 || $0.category == .fixerBath2 }
+
+      let replacement: [WorkflowStep]
+      if isTwoBathFixing {
+        replacement = [
+          WorkflowStep(
+            id: UUID(),
+            category: .fixerBath1,
+            customTitle: "\(preset.name) — Bath 1",
+            durationSeconds: preset.cubicTwoBathSecondsPerBath,
+            tabularGrainDurationSeconds: preset.tabularTwoBathSecondsPerBath,
+            cadence: chosenFixerCadence,
+            pourOutWarningSeconds: warnSec,
+            note: "First fixing bath removes ~95% of silver complexes."
+          ),
+          WorkflowStep(
+            id: UUID(),
+            category: .fixerBath2,
+            customTitle: "\(preset.name) — Bath 2",
+            durationSeconds: preset.cubicTwoBathSecondsPerBath,
+            tabularGrainDurationSeconds: preset.tabularTwoBathSecondsPerBath,
+            cadence: chosenFixerCadence,
+            pourOutWarningSeconds: warnSec,
+            note: "Second fresh archival fixing bath."
+          )
+        ]
+      } else {
+        replacement = [
+          WorkflowStep(
+            id: UUID(),
+            category: .fixerBath1,
+            customTitle: preset.name,
+            durationSeconds: preset.cubicSingleBathSeconds,
+            tabularGrainDurationSeconds: preset.tabularSingleBathSeconds,
+            cadence: chosenFixerCadence,
+            pourOutWarningSeconds: warnSec,
+            note: preset.notes
+          )
+        ]
+      }
+
+      let safeIndex = min(insertIndex, list.count)
+      list.insert(contentsOf: replacement, at: safeIndex)
+    }
+
+    replaceFixer(in: &baseSteps)
+    for idx in temperatureProfiles.indices where temperatureProfiles[idx].customSteps != nil {
+      replaceFixer(in: &temperatureProfiles[idx].customSteps!)
+    }
   }
 
   func resolvedSteps(for profile: FilmTemperatureProfile) -> [ResolvedWorkflowStep] {
     let grain = EmulsionGrainType.classify(filmStock: filmStock)
-    let devSecs: Int = {
+    let rawSequence = profile.customSteps ?? baseSteps
+    let isTwoBathDev = rawSequence.contains { $0.category == .developerBathB }
+
+    let devSeconds: Int = {
       if let mins = DevTimeFormatter.parseMinutes(from: profile.devTime) {
         return max(10, Int((mins * 60.0).rounded()))
       }
       return 660
     }()
     let devCadence = StepAgitationCadence.from(protocolItem: profile.agitation)
-    let sourceSteps = profile.effectiveSteps(documentSteps: baseSteps)
-    let isTwoBathDev = sourceSteps.contains { $0.category == .developerBathB }
 
-    return sourceSteps.map { step in
+    return rawSequence.map { step in
       if step.category == .developerBathA && !isTwoBathDev {
         return ResolvedWorkflowStep(
           id: step.id,
           category: step.category,
           title: developer.isEmpty ? "Developer" : developer,
-          durationSeconds: devSecs,
+          durationSeconds: devSeconds,
           cadence: devCadence,
           pourOutWarningSeconds: step.pourOutWarningSeconds,
           note: step.note,
@@ -297,98 +320,51 @@ struct FilmWorkflowDocument: Identifiable, Codable, Equatable {
   }
 
   func makeLaunchContext(for profile: FilmTemperatureProfile) -> FilmWorkflowLaunchContext {
-    let effectiveEI = profile.effectiveEI(documentEI: defaultEI)
-    let grain = EmulsionGrainType.classify(filmStock: filmStock)
-    return FilmWorkflowLaunchContext(
+    FilmWorkflowLaunchContext(
       workflowID: id,
       workflowName: name,
+      profileID: profile.id,
       filmStock: filmStock,
-      ratedEI: effectiveEI,
+      grainType: EmulsionGrainType.classify(filmStock: filmStock),
+      ratedEI: profile.effectiveEI(documentEI: defaultEI),
       developer: developer,
       devTime: profile.devTime,
-      formattedTemp: profile.formattedTemp,
-      grainType: grain,
-      notes: profile.notes.isEmpty ? notes : profile.notes,
+      temperatureC: profile.temperatureC,
+      agitation: profile.agitation,
       steps: resolvedSteps(for: profile)
     )
   }
 
-  func predictedTime(at targetTempC: Double) -> String {
-    let anchor = temperatureProfiles.min(by: {
-      abs($0.temperatureC - 20.0) < abs($1.temperatureC - 20.0)
-    }) ?? activeProfile
-
-    if let anchor,
-       let anchorMins = DevTimeFormatter.parseMinutes(from: anchor.devTime),
-       anchorMins > 0,
-       !anchor.devTime.contains("+") {
-      let scaled = anchorMins * exp(-thermalConstantK * (targetTempC - anchor.temperatureC))
-      return DevTimeFormatter.formatMMSS(minutes: scaled, roundToFiveSeconds: true)
-    }
-
-    let catalogRec = DevelopmentTimeCatalog.recommend(
-      filmStock: filmStock,
-      developer: developer,
-      temperatureC: targetTempC,
-      testedEI: defaultEI
-    )
-    if DevTimeFormatter.parseMinutes(from: catalogRec.formattedTime) != nil {
-      return catalogRec.formattedTime
-    }
-    return "11:00"
-  }
-
   static func defaultThermalConstant(for developer: String) -> Double {
     let lower = developer.lowercased()
-    if lower.contains("hc-110") || lower.contains("hc110") {
-      return 0.0810
+    if lower.contains("rodinal") || lower.contains("adonal") || lower.contains("r09") {
+      return 0.088
     }
-    if (lower.contains("d-76") || lower.contains("id-11")) && (lower.contains("1+1") || lower.contains("1+3")) {
-      return 0.0940
+    if lower.contains("hc-110") || lower.contains("ilfotec hc") {
+      return 0.098
     }
-    if lower.contains("d-76") || lower.contains("id-11") {
-      return 0.0916
+    if lower.contains("xtol") || lower.contains("mytol") || lower.contains("adotech") {
+      return 0.092
     }
-    return 0.0862
-  }
-  static func makeDefault(
-    name: String = "Untitled Film Workflow",
-    template: FilmWorkflowPresetTemplate = .standardIlford
-  ) -> FilmWorkflowDocument {
-    let remembered = UserDefaultsTemplate.load()
-    let config = NewFilmWorkflowConfiguration(
-      filmStock: remembered.filmStock,
-      defaultEI: remembered.testedEI,
-      developer: remembered.developer,
-      baseTemplate: template
-    )
-    return make(from: config, name: name)
+    if lower.contains("pmk") || lower.contains("pyrocat") || lower.contains("510-pyro") {
+      return 0.095
+    }
+    return 0.094
   }
 
-  static func make(
-    from config: NewFilmWorkflowConfiguration,
-    name: String
-  ) -> FilmWorkflowDocument {
-    let remembered = UserDefaultsTemplate.load()
-    let built = config.baseTemplate.buildSteps(pourOutWarningSeconds: 10)
-    let k = defaultThermalConstant(for: config.developer)
+  static func make(from config: NewFilmWorkflowConfiguration, name: String) -> FilmWorkflowDocument {
+    let clonedSteps = config.templateSnapshot.steps.map { step in
+      var s = step
+      s.id = UUID()
+      return s
+    }
 
-    let catalog20 = DevelopmentTimeCatalog.recommend(
-      filmStock: config.filmStock,
-      developer: config.developer,
-      temperatureC: 20.0,
-      testedEI: config.defaultEI
-    )
-    let baseTime20 = DevTimeFormatter.parseMinutes(from: catalog20.formattedTime) != nil
-      ? catalog20.formattedTime
-      : remembered.devTime
-
-    let p20 = FilmTemperatureProfile(
+    let initialProfile = FilmTemperatureProfile(
       id: UUID(),
-      temperatureC: 20.0,
+      temperatureC: config.temperatureC,
       ratedEI: nil,
-      devTime: baseTime20,
-      agitation: remembered.agitation,
+      devTime: config.devTime,
+      agitation: config.agitation,
       notes: "",
       customSteps: nil
     )
@@ -397,167 +373,143 @@ struct FilmWorkflowDocument: Identifiable, Codable, Equatable {
       id: UUID(),
       name: name,
       filmStock: config.filmStock,
-      defaultEI: config.defaultEI,
+      defaultEI: config.ratedEI,
       developer: config.developer,
-      thermalConstantK: k,
+      numberOfFilms: 1,
+      stockDeveloperVolumeML: 250.0,
+      thermalConstantK: defaultThermalConstant(for: config.developer),
       notes: "",
-      baseTemplate: config.baseTemplate,
-      fixerPresetID: built.fixerPresetID,
-      isTwoBathFixing: built.isTwoBathFixing,
-      defaultPourOutWarningSeconds: 10,
-      baseSteps: built.steps,
-      activeTemperatureID: p20.id,
-      temperatureProfiles: [p20]
+      fixerPresetID: config.templateSnapshot.fixerPresetID,
+      isTwoBathFixing: config.templateSnapshot.isTwoBathFixing,
+      defaultPourOutWarningSeconds: config.templateSnapshot.defaultPourOutWarningSeconds,
+      baseSteps: clonedSteps,
+      activeTemperatureID: initialProfile.id,
+      temperatureProfiles: [initialProfile]
     )
   }
-
   static func makeFromCalibration(
     project: DensityProject,
     activeDataset: DensityDataset,
     analysis: CurveAnalysisResult,
     overlayCurves: [PinnedCurveTest],
+    templateSnapshot: ProcessTemplate,
     name: String
   ) -> FilmWorkflowDocument {
-    var allCurves: [PinnedCurveTest] = []
-    if activeDataset.isOverlayed,
-       let ci = analysis.contrastIndexData?.contrastIndex,
-       let mins = DevTimeFormatter.parseMinutes(from: activeDataset.metadata.devTime),
-       mins > 0 {
-      allCurves.append(PinnedCurveTest(
+    let allCurves = [
+      PinnedCurveTest(
         id: activeDataset.id,
         label: activeDataset.displayTitle,
-        devTimeMinutes: mins,
+        devTimeMinutes: DevTimeFormatter.parseMinutes(from: activeDataset.metadata.devTime) ?? 10.0,
         temperatureC: activeDataset.metadata.temperatureC,
         testedEI: activeDataset.metadata.testedEI,
-        contrastIndex: ci,
+        contrastIndex: analysis.contrastIndexData?.contrastIndex ?? project.enlargerTarget.targetCI,
         ilfordGBar: analysis.ilfordGBar,
         isoLogEm: analysis.isoPointData?.relativeLogEm,
         isoDeltaD: analysis.isoPointData?.deltaD,
         points: []
-      ))
-    }
-    allCurves.append(contentsOf: overlayCurves)
+      )
+    ] + overlayCurves
 
-    var calibratedEI = analysis.recommendedEI ?? activeDataset.metadata.testedEI
-    if project.calibrationTask == .isoFilmSpeed,
-       let isoRes = DensityAnalyzerEngine.solveISOSpeed(
-         curves: allCurves,
-         meteredReferenceEI: activeDataset.metadata.testedEI
-       ) {
-      calibratedEI = isoRes.arithmeticSpeed
-    }
-
-    var calibratedTime = activeDataset.metadata.devTime
-    var calibratedTemp = activeDataset.metadata.temperatureC
-    var solvedK = defaultThermalConstant(for: activeDataset.metadata.developer)
-
-    switch project.calibrationTask {
-    case .kodakContrastIndex:
-      if let fit = DensityAnalyzerEngine.fitTimeForTargetCI(
-        curves: allCurves,
-        targetCI: project.enlargerTarget.targetCI
-      ) {
-        calibratedTime = DevTimeFormatter.formatMMSS(minutes: fit.recommendedMinutes, roundToFiveSeconds: true)
-      }
-    case .ilfordAverageGradient:
-      if let fit = DensityAnalyzerEngine.fitTimeForTargetIlfordGBar(
-        curves: allCurves,
-        targetGBar: project.ilfordGBarTarget.targetGBar
-      ) {
-        calibratedTime = DevTimeFormatter.formatMMSS(minutes: fit.recommendedMinutes, roundToFiveSeconds: true)
-      }
-    case .temperatureConstantK:
-      if let kFit = DensityAnalyzerEngine.fitTemperatureConstantK(curves: allCurves) {
-        solvedK = kFit.k
-        calibratedTemp = project.referenceTempC
-        if let nearest = allCurves.min(by: {
-          abs($0.temperatureC - project.referenceTempC) < abs($1.temperatureC - project.referenceTempC)
-        }) {
-          let scaledMins = nearest.devTimeMinutes * exp(-solvedK * (project.referenceTempC - nearest.temperatureC))
-          calibratedTime = DevTimeFormatter.formatMMSS(minutes: scaledMins, roundToFiveSeconds: true)
-        }
-      }
-    case .isoFilmSpeed:
-      break
-    }
-
-    let devLower = activeDataset.metadata.developer.lowercased()
-    let template: FilmWorkflowPresetTemplate
-    if devLower.contains("diafine") {
-      template = .twoBathDeveloper
-    } else if devLower.contains("pmk") || devLower.contains("pyro") {
-      template = .pyroStaining
-    } else {
-      template = .standardIlford
-    }
-
-    let built = template.buildSteps(pourOutWarningSeconds: 10)
-    let anchorProfile = FilmTemperatureProfile(
-      id: UUID(),
-      temperatureC: calibratedTemp,
-      ratedEI: nil,
-      devTime: calibratedTime,
-      agitation: activeDataset.metadata.agitation,
-      notes: "Calibrated from \(project.name) (\(project.calibrationTask.shortTitle)).",
-      customSteps: nil
+    let ciFit = DensityAnalyzerEngine.fitTimeForTargetCI(
+      curves: allCurves,
+      targetCI: project.enlargerTarget.targetCI
+    )
+    let kFit = DensityAnalyzerEngine.fitTemperatureConstantK(curves: allCurves)
+    let isoFit = DensityAnalyzerEngine.solveISOSpeed(
+      curves: allCurves,
+      meteredReferenceEI: activeDataset.metadata.testedEI
     )
 
-    var profiles: [FilmTemperatureProfile] = [anchorProfile]
-    if let baseMins = DevTimeFormatter.parseMinutes(from: calibratedTime),
-       baseMins > 0,
-       !calibratedTime.contains("+") {
-      let standardTemps: [Double] = [18.0, 20.0, 22.0, 24.0]
-      for temp in standardTemps where abs(temp - calibratedTemp) >= 0.4 {
-        let scaledMins = baseMins * exp(-solvedK * (temp - calibratedTemp))
-        let formatted = DevTimeFormatter.formatMMSS(minutes: scaledMins, roundToFiveSeconds: true)
-        profiles.append(FilmTemperatureProfile(
-          id: UUID(),
-          temperatureC: temp,
-          ratedEI: nil,
-          devTime: formatted,
-          agitation: activeDataset.metadata.agitation,
-          notes: String(format: "Scaled from %.1f°C via k = %.4f °C⁻¹", calibratedTemp, solvedK),
-          customSteps: nil
-        ))
-      }
-      profiles.sort { $0.temperatureC < $1.temperatureC }
+    let solvedEI = isoFit?.arithmeticSpeed
+      ?? analysis.recommendedEI
+      ?? activeDataset.metadata.testedEI
+    let solvedK = kFit?.k
+      ?? defaultThermalConstant(for: activeDataset.metadata.developer)
+    let solvedFormattedTime: String? = ciFit.map {
+      DevTimeFormatter.formatMMSS(minutes: $0.recommendedMinutes, roundToFiveSeconds: true)
     }
+
+    var groupedByTemp: [Double: [PinnedCurveTest]] = [:]
+    for curve in allCurves {
+      let roundedTemp = (curve.temperatureC * 2.0).rounded() / 2.0
+      groupedByTemp[roundedTemp, default: []].append(curve)
+    }
+
+    var profiles: [FilmTemperatureProfile] = []
+    let sortedTemps = groupedByTemp.keys.sorted()
+
+    for temp in sortedTemps {
+      let curvesAtTemp = groupedByTemp[temp] ?? []
+      let targetCI = project.enlargerTarget.targetCI
+
+      let chosenTime: String = {
+        if project.calibrationTask == .developmentTime,
+           abs(temp - activeDataset.metadata.temperatureC) < 0.05,
+           let solvedTime = solvedFormattedTime {
+          return solvedTime
+        }
+        if let best = curvesAtTemp.min(by: { abs($0.contrastIndex - targetCI) < abs($1.contrastIndex - targetCI) }),
+           best.devTimeMinutes > 0 {
+          return DevTimeFormatter.formatMMSS(minutes: best.devTimeMinutes, roundToFiveSeconds: true)
+        }
+        return activeDataset.metadata.devTime
+      }()
+
+      let matchingAgitation: AgitationProtocol = {
+        if abs(temp - activeDataset.metadata.temperatureC) < 0.05 {
+          return activeDataset.metadata.agitation
+        }
+        return activeDataset.metadata.agitation
+      }()
+
+      profiles.append(FilmTemperatureProfile(
+        id: UUID(),
+        temperatureC: temp,
+        ratedEI: nil,
+        devTime: chosenTime,
+        agitation: matchingAgitation,
+        notes: "",
+        customSteps: nil
+      ))
+    }
+
+    if profiles.isEmpty {
+      profiles.append(FilmTemperatureProfile(
+        id: UUID(),
+        temperatureC: activeDataset.metadata.temperatureC,
+        ratedEI: nil,
+        devTime: solvedFormattedTime ?? activeDataset.metadata.devTime,
+        agitation: activeDataset.metadata.agitation,
+        notes: "",
+        customSteps: nil
+      ))
+    }
+
+    let clonedSteps = templateSnapshot.steps.map { step in
+      var s = step
+      s.id = UUID()
+      return s
+    }
+
+    let activeID = profiles.first(where: { abs($0.temperatureC - activeDataset.metadata.temperatureC) < 0.05 })?.id
+      ?? profiles[0].id
 
     return FilmWorkflowDocument(
       id: UUID(),
       name: name,
       filmStock: activeDataset.metadata.filmStock,
-      defaultEI: calibratedEI,
+      defaultEI: solvedEI,
       developer: activeDataset.metadata.developer,
+      numberOfFilms: 1,
+      stockDeveloperVolumeML: 250.0,
       thermalConstantK: solvedK,
-      notes: "Generated from \(project.name).",
-      baseTemplate: template,
-      fixerPresetID: built.fixerPresetID,
-      isTwoBathFixing: built.isTwoBathFixing,
-      defaultPourOutWarningSeconds: 10,
-      baseSteps: built.steps,
-      activeTemperatureID: anchorProfile.id,
+      notes: "Calibrated from \(project.name) (\(project.enlargerTarget.shortName) target).",
+      fixerPresetID: templateSnapshot.fixerPresetID,
+      isTwoBathFixing: templateSnapshot.isTwoBathFixing,
+      defaultPourOutWarningSeconds: templateSnapshot.defaultPourOutWarningSeconds,
+      baseSteps: clonedSteps,
+      activeTemperatureID: activeID,
       temperatureProfiles: profiles
     )
   }
-}
-
-struct NewFilmWorkflowConfiguration {
-  let filmStock: String
-  let defaultEI: Int
-  let developer: String
-  let baseTemplate: FilmWorkflowPresetTemplate
-}
-
-struct FilmWorkflowLaunchContext: Equatable {
-  let workflowID: UUID
-  let workflowName: String
-  let filmStock: String
-  let ratedEI: Int
-  let developer: String
-  let devTime: String
-  let formattedTemp: String
-  let grainType: EmulsionGrainType
-  let notes: String
-  let steps: [ResolvedWorkflowStep]
 }

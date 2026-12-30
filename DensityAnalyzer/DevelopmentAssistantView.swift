@@ -37,6 +37,8 @@
 //                               in-window sheet from the workflow settings icon
 //   28/12/2026  Paul Willmott - Added direct FilmWorkflowLaunchContext support
 //                               so .filmworkflow profiles drive timer & steps
+//   30/12/2026  Paul Willmott - Streamlined to launch exclusively from Film
+//                               Workflow context & renamed to DarkroomTimerView
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -158,12 +160,10 @@ enum DarkroomPhaseState {
   }
 }
 
-struct DevelopmentAssistantView: View {
-  @Bindable var workflowStore: DevelopmentWorkflowStore
+struct DarkroomTimerView: View {
+  @Bindable var workflowStore: ProcessTemplateStore
   @Bindable var projectStore: ProjectStore
 
-  @State private var selectedWorkflowID: UUID?
-  @State private var isShowingWorkflowSheet: Bool = false
   @State private var currentStepIndex: Int = 0
   @State private var remainingSeconds: Int = 0
   @State private var isRunning: Bool = false
@@ -184,19 +184,8 @@ struct DevelopmentAssistantView: View {
     return nil
   }
 
-  private var activeWorkflow: DevelopmentWorkflow {
-    if let id = selectedWorkflowID,
-       let match = workflowStore.workflows.first(where: { $0.id == id }) {
-      return match
-    }
-    return workflowStore.recommendedWorkflow(for: projectStore.activeDataset)
-  }
-
   private var resolvedSteps: [ResolvedWorkflowStep] {
-    if let ctx = activeLaunchContext {
-      return ctx.steps
-    }
-    return activeWorkflow.resolvedSteps(for: projectStore.activeDataset)
+    activeLaunchContext?.steps ?? []
   }
 
   private var currentStep: ResolvedWorkflowStep? {
@@ -205,91 +194,95 @@ struct DevelopmentAssistantView: View {
   }
   var body: some View {
     let ctx = activeLaunchContext
-    let dataset = projectStore.activeDataset
-    let filmStock = ctx?.filmStock ?? dataset?.metadata.filmStock ?? "Ilford FP4 Plus 125"
+    let filmStock = ctx?.filmStock ?? "Ilford FP4 Plus 125"
     let grain = ctx?.grainType ?? EmulsionGrainType.classify(filmStock: filmStock)
     let phase = evaluatePhase()
 
     VStack(spacing: 0) {
-      topRollSummaryBar(ctx: ctx, dataset: dataset, filmStock: filmStock, grain: grain)
+      topRollSummaryBar(ctx: ctx)
       Divider()
 
-      HSplitView {
-        stepProgressSidebar
-          .frame(minWidth: 250, idealWidth: 275, maxWidth: 340)
+      if ctx == nil || resolvedSteps.isEmpty {
+        VStack(spacing: 12) {
+          Image(systemName: "film.stack")
+            .font(.system(size: 36))
+            .foregroundColor(.secondary)
+          Text("No Film Workflow Active")
+            .font(.title3.bold())
+          Text("Open a Film Workflow (.filmworkflow) and click Start Darkroom Timer… to start a session.")
+            .font(.callout)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        HSplitView {
+          stepProgressSidebar
+            .frame(minWidth: 250, idealWidth: 275, maxWidth: 340)
 
-        VStack(spacing: 16) {
-          if let step = currentStep {
-            if step.isEmulsionAdjusted {
-              HStack {
-                Spacer()
-                Label("Extended for \(grain.rawValue)", systemImage: "film.stack")
-                  .font(.caption.weight(.medium))
-                  .foregroundColor(.orange)
+          VStack(spacing: 16) {
+            if let step = currentStep {
+              if step.isEmulsionAdjusted {
+                HStack {
+                  Spacer()
+                  Label("Extended for \(grain.rawValue)", systemImage: "film.stack")
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(.orange)
+                }
               }
-            }
 
-            Text(step.title)
-              .font(.title.bold())
-              .lineLimit(1)
+              Text(step.title)
+                .font(.title.bold())
+                .lineLimit(1)
 
-            Text(phase.bannerTitle)
-              .font(.subheadline.bold())
-              .foregroundColor(.white)
-              .padding(.horizontal, 16)
-              .padding(.vertical, 8)
-              .background(
-                Capsule()
-                  .fill(phase.displayColor)
+              Text(phase.bannerTitle)
+                .font(.subheadline.bold())
+                .foregroundColor(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(
+                  Capsule()
+                    .fill(phase.displayColor)
+                )
+
+              SevenSegmentClockView(
+                remainingSeconds: remainingSeconds,
+                activeColor: phase.displayColor,
+                digitHeight: 92
               )
 
-            SevenSegmentClockView(
-              remainingSeconds: remainingSeconds,
-              activeColor: phase.displayColor,
-              digitHeight: 92
-            )
-
-            Text(stepInstructionDetail(step: step))
-              .font(.callout)
-              .foregroundColor(.primary)
-              .multilineTextAlignment(.center)
-              .padding(.horizontal, 24)
-
-            if !step.note.isEmpty {
-              Text(step.note)
-                .font(.caption)
-                .foregroundColor(.secondary)
+              Text(stepInstructionDetail(step: step))
+                .font(.callout)
+                .foregroundColor(.primary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
+
+              if !step.note.isEmpty {
+                Text(step.note)
+                  .font(.caption)
+                  .foregroundColor(.secondary)
+                  .multilineTextAlignment(.center)
+                  .padding(.horizontal, 24)
+              }
+
+              if step.category == .preSoak && (filmStock.lowercased().contains("ilford") || filmStock.lowercased().contains("kentmere")) {
+                Label("Tip: Harman/Ilford datasheets recommend omitting pre-soak on Ilford & Kentmere films.", systemImage: "info.circle")
+                  .font(.caption)
+                  .foregroundColor(.orange)
+              }
+
+              Spacer(minLength: 4)
+
+              controlButtonsBar()
             }
-
-            if step.category == .preSoak && (filmStock.lowercased().contains("ilford") || filmStock.lowercased().contains("kentmere")) {
-              Label("Tip: Harman/Ilford datasheets recommend omitting pre-soak on Ilford & Kentmere films.", systemImage: "info.circle")
-                .font(.caption)
-                .foregroundColor(.orange)
-            }
-
-            Spacer(minLength: 4)
-
-            controlButtonsBar()
           }
+          .padding(20)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .frame(minWidth: 820, idealWidth: 920, minHeight: 540, idealHeight: 580)
-    .sheet(isPresented: $isShowingWorkflowSheet, onDismiss: {
-      if isWaitingForUserStart {
-        resetSession(announceReady: false)
-      }
-    }) {
-      DevelopmentWorkflowEditorView(
-        workflowStore: workflowStore,
-        projectStore: projectStore,
-        isPresentedAsSheet: true
-      )
-    }
     .focusable()
     .onKeyPress(.space) {
       handleSpacebarPress()
@@ -304,9 +297,6 @@ struct DevelopmentAssistantView: View {
       }
     }
     .onAppear {
-      if selectedWorkflowID == nil {
-        selectedWorkflowID = workflowStore.recommendedWorkflow(for: projectStore.activeDataset).id
-      }
       resetSession(announceReady: true)
     }
     .onDisappear {
@@ -316,38 +306,19 @@ struct DevelopmentAssistantView: View {
     }
   }
 
-  private func topRollSummaryBar(
-    ctx: FilmWorkflowLaunchContext?,
-    dataset: DensityDataset?,
-    filmStock: String,
-    grain: EmulsionGrainType
-  ) -> some View {
+  private func topRollSummaryBar(ctx: FilmWorkflowLaunchContext?) -> some View {
     HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        if let ctx {
+      if let ctx {
+        VStack(alignment: .leading, spacing: 2) {
           Text("\(ctx.filmStock) (EI \(ctx.ratedEI))")
             .font(.headline)
           Text("\(ctx.developer) • \(ctx.devTime) @ \(ctx.formattedTemp) • \(ctx.grainType.rawValue)")
             .font(.caption)
             .foregroundColor(.secondary)
-        } else {
-          Text(filmStock)
-            .font(.headline)
-          if let ds = dataset {
-            Text("\(ds.metadata.developer) • \(ds.metadata.devTime) @ \(ds.metadata.formattedTemp) • \(grain.rawValue)")
-              .font(.caption)
-              .foregroundColor(.secondary)
-          } else {
-            Text("No active file — using workflow template defaults • \(grain.rawValue)")
-              .font(.caption)
-              .foregroundColor(.secondary)
-          }
         }
-      }
 
-      Spacer(minLength: 12)
+        Spacer(minLength: 12)
 
-      if let ctx {
         Label(ctx.workflowName, systemImage: "film.stack")
           .font(.caption.weight(.semibold))
           .padding(.horizontal, 10)
@@ -356,26 +327,9 @@ struct DevelopmentAssistantView: View {
           .foregroundColor(.accentColor)
           .cornerRadius(6)
       } else {
-        Picker("Workflow", selection: Binding(
-          get: { activeWorkflow.id },
-          set: { newID in
-            selectedWorkflowID = newID
-            resetSession(announceReady: true)
-          }
-        )) {
-          ForEach(workflowStore.workflows) { wf in
-            Text(wf.name).tag(wf.id)
-          }
-        }
-        .labelsHidden()
-        .frame(minWidth: 320, idealWidth: 380, maxWidth: 440)
-
-        Button {
-          isShowingWorkflowSheet = true
-        } label: {
-          Image(systemName: "slider.horizontal.3")
-        }
-        .help("Edit Development Workflows")
+        Text("Darkroom Timer")
+          .font(.headline)
+        Spacer()
       }
     }
     .padding(.horizontal, 14)
@@ -386,13 +340,12 @@ struct DevelopmentAssistantView: View {
   private var stepProgressSidebar: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text("PROCESS STEPS")
-          .font(.caption2.bold())
-          .foregroundColor(.secondary)
+        Text("Process Steps")
+          .font(.headline)
         Spacer()
         let totalSecs = resolvedSteps.reduce(0) { $0 + $1.durationSeconds }
         Text("Total \(formatMMSS(totalSecs))")
-          .font(.caption2.monospacedDigit())
+          .font(.caption.monospacedDigit())
           .foregroundColor(.secondary)
       }
       .padding(.horizontal, 12)
@@ -486,7 +439,7 @@ struct DevelopmentAssistantView: View {
   }
 
   private func handleSpacebarPress() {
-    if isSessionComplete { return }
+    if isSessionComplete || resolvedSteps.isEmpty { return }
     if isWaitingForUserStart {
       startCurrentStep()
     } else {
@@ -574,16 +527,26 @@ struct DevelopmentAssistantView: View {
   }
 
   private func isContinuousStage(_ cadence: StepAgitationCadence) -> Bool {
-    cadence == .continuous || cadence == .gentleSwirlNoInversion
+    switch cadence {
+    case .continuous, .waterRinseFillDump, .kodakFillDumpWash, .gentleSwirlNoInversion:
+      return true
+    default:
+      return false
+    }
   }
 
   private func initialAgitationDuration(for step: ResolvedWorkflowStep) -> Int {
     switch step.cadence {
-    case .continuous, .gentleSwirlNoInversion, .runningWater:
+    case .continuous, .waterRinseFillDump, .kodakFillDumpWash, .gentleSwirlNoInversion, .runningWater:
       return step.durationSeconds
-    case .initialContinuousThenRest, .semiStand:
+    case .semiStandTwoCycle, .trueStand:
+      return 60
+    case .initialContinuousThenRest, .kodakFixerHCA, .kodakInitial30Then60s,
+         .alkalineFixerGentle, .pmkPyro15s, .minimalEveryThreeMin, .semiStand:
       return 30
-    case .ilfordStandard:
+    case .initial15sThenRest:
+      return 15
+    case .ilfordStandard, .ilfordGentle, .wettingAgentSwirlThenSoak:
       return 10
     case .kodakStandard, .kodakTMax, .gentleEveryMinute:
       return 5
@@ -599,26 +562,55 @@ struct DevelopmentAssistantView: View {
   private func isAgitatingNow(step: ResolvedWorkflowStep, remaining: Int) -> Bool {
     let elapsed = max(0, step.durationSeconds - remaining)
     switch step.cadence {
-    case .continuous, .runningWater, .gentleSwirlNoInversion:
+    case .continuous, .waterRinseFillDump, .kodakFillDumpWash, .runningWater, .gentleSwirlNoInversion:
       return true
     case .initialContinuousThenRest:
       return elapsed < 30
+    case .initial15sThenRest:
+      return elapsed < 15
+    case .wettingAgentSwirlThenSoak:
+      return elapsed < 10
+    case .trueStand:
+      return elapsed < 60
     case .ilfordStandard:
       if elapsed < 10 { return true }
+      return (elapsed % 60) < 10
+    case .ilfordGentle:
+      if elapsed < 10 { return true }
       let secInMin = elapsed % 60
-      return secInMin < 10
+      return elapsed >= 60 && secInMin < 5
     case .kodakStandard, .kodakTMax:
       if elapsed < 5 { return true }
+      return (elapsed % 30) < 5
+    case .kodakFixerHCA:
+      if elapsed < 30 { return true }
       let secInHalfMin = elapsed % 30
-      return secInHalfMin < 5
+      return elapsed >= 60 && secInHalfMin < 5
+    case .kodakInitial30Then60s, .alkalineFixerGentle:
+      if elapsed < 30 { return true }
+      let secInMin = elapsed % 60
+      return elapsed >= 60 && secInMin < 5
+    case .pmkPyro15s:
+      if elapsed < 30 { return true }
+      let secInQuarterMin = elapsed % 15
+      return elapsed >= 45 && secInQuarterMin < 4
     case .gentleEveryMinute:
       if elapsed < 5 { return true }
-      let secInMin = elapsed % 60
-      return secInMin < 5
+      return (elapsed % 60) < 5
+    case .minimalEveryThreeMin:
+      if elapsed < 30 { return true }
+      let secInThreeMin = elapsed % 180
+      return elapsed >= 180 && secInThreeMin < 5
     case .semiStand:
       if elapsed < 30 { return true }
       let mid = step.durationSeconds / 2
       return elapsed >= mid && elapsed < mid + 5
+    case .semiStandTwoCycle:
+      if elapsed < 60 { return true }
+      let oneThird = step.durationSeconds / 3
+      let twoThirds = (step.durationSeconds * 2) / 3
+      return (elapsed >= oneThird && elapsed < oneThird + 5)
+        || (elapsed >= twoThirds && elapsed < twoThirds + 5)
     case .modifiedIlfordWashStage1, .modifiedIlfordWashStage2, .modifiedIlfordWashStage3:
       return false
     }
@@ -627,7 +619,6 @@ struct DevelopmentAssistantView: View {
     let elapsed = max(0, step.durationSeconds - remaining)
     let stageName = spokenStepName(for: step)
 
-    // 1. Pour-out warning takes top priority
     if remaining == step.pourOutWarningSeconds {
       let key = "pour-\(currentStepIndex)-\(remaining)"
       if lastSpokenKey != key {
@@ -637,13 +628,11 @@ struct DevelopmentAssistantView: View {
       return
     }
 
-    // 2. End-of-agitation final clock tick for periodic intervals (no "Rest" voice cue)
     if isEndOfPeriodicAgitation(step: step, elapsed: elapsed, remaining: remaining) {
       announcer.playAgitationTick()
       return
     }
 
-    // 3. Per-second clock tick: full stage for continuous/swirl baths, or periodic intervals after initial window
     if isContinuousStage(step.cadence)
       || (!isInInitialAgitationWindow(step: step, elapsed: elapsed)
           && isAgitatingNow(step: step, remaining: remaining)) {
@@ -651,7 +640,6 @@ struct DevelopmentAssistantView: View {
       return
     }
 
-    // 4. Advance cue dynamically timed to finish ~0.5s before the first clock tick
     if let advanceCue = advanceAgitationCue(step: step, elapsed: elapsed, remaining: remaining) {
       let key = "adv-\(currentStepIndex)-\(elapsed)"
       if lastSpokenKey != key {
@@ -666,13 +654,25 @@ struct DevelopmentAssistantView: View {
     switch step.cadence {
     case .ilfordStandard:
       return elapsed > 10 && elapsed % 60 == 10
+    case .ilfordGentle, .kodakInitial30Then60s, .alkalineFixerGentle:
+      return elapsed > 60 && elapsed % 60 == 5
     case .kodakStandard, .kodakTMax:
       return elapsed > 5 && elapsed % 30 == 5
+    case .kodakFixerHCA:
+      return elapsed > 60 && elapsed % 30 == 5
+    case .pmkPyro15s:
+      return elapsed > 45 && elapsed % 15 == 4
     case .gentleEveryMinute:
       return elapsed > 5 && elapsed % 60 == 5
+    case .minimalEveryThreeMin:
+      return elapsed > 180 && elapsed % 180 == 5
     case .semiStand:
       let mid = step.durationSeconds / 2
       return elapsed == mid + 5
+    case .semiStandTwoCycle:
+      let oneThird = step.durationSeconds / 3
+      let twoThirds = (step.durationSeconds * 2) / 3
+      return elapsed == oneThird + 5 || elapsed == twoThirds + 5
     default:
       return false
     }
@@ -682,12 +682,24 @@ struct DevelopmentAssistantView: View {
     switch cadence {
     case .ilfordStandard:
       return "4 inversions in 10 seconds."
-    case .kodakStandard, .kodakTMax:
+    case .ilfordGentle:
+      return "2 gentle inversions in 5 seconds."
+    case .kodakStandard, .kodakTMax, .kodakFixerHCA, .kodakInitial30Then60s:
       return "5 inversions in 5 seconds."
+    case .alkalineFixerGentle:
+      return "5 gentle inversions in 5 seconds."
+    case .pmkPyro15s:
+      return "2 inversions."
     case .gentleEveryMinute:
       return "1 gentle inversion in 5 seconds."
+    case .minimalEveryThreeMin:
+      return "2 gentle inversions in 5 seconds."
     case .semiStand:
       return "1 gentle inversion."
+    case .semiStandTwoCycle:
+      return "2 gentle inversions."
+    case .kodakFillDumpWash:
+      return "Drain and refill with fresh water."
     default:
       return nil
     }
@@ -706,7 +718,7 @@ struct DevelopmentAssistantView: View {
     guard upcomingRemaining > step.pourOutWarningSeconds else { return nil }
 
     switch step.cadence {
-    case .ilfordStandard:
+    case .ilfordStandard, .ilfordGentle, .kodakInitial30Then60s, .alkalineFixerGentle, .gentleEveryMinute, .kodakFillDumpWash:
       if upcomingElapsed >= 60 && upcomingElapsed % 60 == 0 {
         return cue
       }
@@ -714,13 +726,27 @@ struct DevelopmentAssistantView: View {
       if upcomingElapsed >= 30 && upcomingElapsed % 30 == 0 {
         return cue
       }
-    case .gentleEveryMinute:
-      if upcomingElapsed >= 60 && upcomingElapsed % 60 == 0 {
+    case .kodakFixerHCA:
+      if upcomingElapsed >= 60 && upcomingElapsed % 30 == 0 {
+        return cue
+      }
+    case .pmkPyro15s:
+      if upcomingElapsed >= 45 && upcomingElapsed % 15 == 0 {
+        return cue
+      }
+    case .minimalEveryThreeMin:
+      if upcomingElapsed >= 180 && upcomingElapsed % 180 == 0 {
         return cue
       }
     case .semiStand:
       let mid = step.durationSeconds / 2
       if upcomingElapsed == mid {
+        return cue
+      }
+    case .semiStandTwoCycle:
+      let oneThird = step.durationSeconds / 3
+      let twoThirds = (step.durationSeconds * 2) / 3
+      if upcomingElapsed == oneThird || upcomingElapsed == twoThirds {
         return cue
       }
     default:
@@ -787,11 +813,13 @@ struct DevelopmentAssistantView: View {
 
   private func initialCadenceCue(_ cadence: StepAgitationCadence) -> String {
     switch cadence {
-    case .continuous:
+    case .continuous, .waterRinseFillDump:
       return "Continuous agitation."
-    case .initialContinuousThenRest:
+    case .initialContinuousThenRest, .kodakFixerHCA, .kodakInitial30Then60s, .alkalineFixerGentle, .pmkPyro15s:
       return "30 seconds continuous agitation."
-    case .ilfordStandard:
+    case .initial15sThenRest:
+      return "15 seconds gentle agitation."
+    case .ilfordStandard, .ilfordGentle:
       return "4 inversions in 10 seconds."
     case .kodakStandard:
       return "5 inversions in 5 seconds."
@@ -799,14 +827,20 @@ struct DevelopmentAssistantView: View {
       return "7 inversions in 5 seconds."
     case .gentleEveryMinute:
       return "1 gentle inversion in 5 seconds."
-    case .semiStand:
+    case .minimalEveryThreeMin, .semiStand:
       return "30 seconds gentle agitation."
+    case .semiStandTwoCycle, .trueStand:
+      return "60 seconds gentle agitation."
     case .modifiedIlfordWashStage1, .modifiedIlfordWashStage2, .modifiedIlfordWashStage3:
       return "Leave tank undisturbed."
+    case .kodakFillDumpWash:
+      return "Invert continuously, drain and refill every minute."
     case .runningWater:
       return "Maintain steady tempered water flow."
     case .gentleSwirlNoInversion:
       return "Gentle swirl only, do not invert."
+    case .wettingAgentSwirlThenSoak:
+      return "10 seconds gentle swirl, then soak undisturbed."
     }
   }
 

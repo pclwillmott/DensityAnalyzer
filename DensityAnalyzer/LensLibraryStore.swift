@@ -27,6 +27,8 @@
 //
 //   26/12/2026  Paul Willmott - LensLibraryStore.swift created
 //   27/12/2026  Paul Willmott - Converted to 2-space indentation
+//   30/12/2026  Paul Willmott - Updated to LensApertureValue, 50mm f/1.2 prime
+//                               & added pendingSettingsLensID deep-link
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -38,6 +40,8 @@ final class LensLibraryStore {
   var lenses: [LensProfile] = [] {
     didSet { save() }
   }
+
+  var pendingSettingsLensID: UUID? = nil
 
   private static var storageURL: URL {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -101,8 +105,8 @@ final class LensLibraryStore {
     ),
     LensProfile(
       id: UUID(uuidString: "22222222-2222-2222-2222-222222222222")!,
-      name: "35mm SLR Standard 50mm f/1.8",
-      widestAperture: .f2,
+      name: "35mm SLR Prime 50mm f/1.2",
+      widestAperture: .f1_2,
       narrowestAperture: .f16,
       supportsHalfStops: false
     ),

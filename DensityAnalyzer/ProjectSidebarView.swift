@@ -25,210 +25,218 @@
 //
 // Revision History:
 //
-//   27/12/2026  Paul Willmott - ProjectSidebarView.swift created with task
-//                               selection control & 2-space indentation
-//   27/12/2026  Paul Willmott - Replaced interactive task picker with read-only
-//                               Project Type badge set at project creation
-//   28/12/2026  Paul Willmott - Color-coded overlay checkmarks & active curve
-//                               dot to match GraphPaperCanvas curve colors
-//   28/12/2026  Paul Willmott - Removed .developNegative branching (moved to
-//                               standalone FilmWorkflowView)
+//   26/12/2026  Paul Willmott - ProjectSidebarView.swift created
+//   27/12/2026  Paul Willmott - Converted to 2-space indentation
+//   28/12/2026  Paul Willmott - Added Calibration Task picker to Project section
+//                               and Enlarger Target picker inside sidebar
+//   30/12/2026  Paul Willmott - Added squared +/- footer buttons, matched
+//                               .headline headers to right-hand form sections,
+//                               standardized Film Strip terminology & updated
+//                               CalibrationTask.temperatureConstantK case
 // -----------------------------------------------------------------------------
 
 import SwiftUI
-import AppKit
+import UniformTypeIdentifiers
 
 struct ProjectSidebarView: View {
   @Bindable var store: ProjectStore
   let project: DensityProject
 
-  private static let overlayPalette: [Color] = [.teal, .purple, .orange]
-
-  private var overlayColorMap: [UUID: Color] {
-    var map: [UUID: Color] = [:]
-    let overlayed = project.datasets.filter { $0.id != project.activeDatasetID && $0.isOverlayed }
-    for (idx, ds) in overlayed.enumerated() {
-      map[ds.id] = Self.overlayPalette[idx % Self.overlayPalette.count]
-    }
-    return map
-  }
+  private let refTemperatures: [Double] = [18.0, 20.0, 21.0, 22.0, 24.0]
 
   var body: some View {
-    let colorMap = overlayColorMap
-
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text("CALIBRATION PROJECT")
-            .font(.caption2.bold())
-            .foregroundColor(.secondary)
+          Text("Calibration Project")
+            .font(.headline)
           Spacer()
           if store.hasUnsavedChanges {
             Text("Edited")
-              .font(.caption2)
+              .font(.caption)
               .foregroundColor(.orange)
           }
         }
 
         TextField("Project Name", text: Binding(
           get: { project.name },
-          set: { newVal in
-            store.updateProject { $0.name = newVal }
+          set: { newName in
+            store.updateProject { $0.name = newName }
           }
         ))
         .textFieldStyle(.roundedBorder)
-        .font(.subheadline.weight(.semibold))
+        .font(.callout)
 
-        VStack(alignment: .leading, spacing: 3) {
-          Text("PROJECT TYPE")
-            .font(.caption2.bold())
-            .foregroundColor(.secondary)
-
-          HStack(spacing: 6) {
-            Image(systemName: project.calibrationTask.systemImage)
-              .foregroundColor(.accentColor)
-            Text(project.calibrationTask.menuTitle)
-              .font(.caption.weight(.semibold))
-              .foregroundColor(.primary)
-              .lineLimit(1)
+        Picker("Calibration Goal", selection: Binding(
+          get: { project.calibrationTask },
+          set: { newTask in
+            store.updateProject { $0.calibrationTask = newTask }
           }
-
-          Text(project.calibrationTask.subtitle)
-            .font(.caption2)
-            .foregroundColor(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+        )) {
+          ForEach(CalibrationTask.allCases) { task in
+            Text(task.shortTitle).tag(task)
+          }
         }
-        .padding(.top, 2)
+        .labelsHidden()
+        .controlSize(.small)
+
+        if project.calibrationTask != .isoFilmSpeed {
+          Picker("Enlarger Target", selection: Binding(
+            get: { project.enlargerTarget },
+            set: { newTarget in
+              store.updateProject { $0.enlargerTarget = newTarget }
+            }
+          )) {
+            ForEach(EnlargerTarget.allCases) { target in
+              Text(target.rawValue).tag(target)
+            }
+          }
+          .labelsHidden()
+          .controlSize(.small)
+        }
+
+        if project.calibrationTask == .temperatureConstantK {
+          HStack {
+            Text("Target Temp:")
+              .font(.caption)
+              .foregroundColor(.secondary)
+            Spacer()
+            Picker("Reference Temp", selection: Binding(
+              get: { project.referenceTempC },
+              set: { newTemp in
+                store.updateProject { $0.referenceTempC = newTemp }
+              }
+            )) {
+              ForEach(refTemperatures, id: \.self) { t in
+                Text(String(format: "%.0f°C", t)).tag(t)
+              }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 72)
+          }
+        }
       }
-      .padding(10)
+      .padding(12)
 
       Divider()
 
       HStack {
-        Text("DATASETS (\(project.datasets.count))")
-          .font(.caption2.bold())
-          .foregroundColor(.secondary)
+        Text("Film Strips (\(project.datasets.count))")
+          .font(.headline)
         Spacer()
-        Button {
-          store.addNewDataset()
-        } label: {
-          Image(systemName: "plus")
-        }
-        .buttonStyle(.borderless)
-        .help("Add New Dataset to Project")
       }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 6)
-
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
       List {
-        ForEach(project.datasets) { ds in
-          let isSelected = ds.id == project.activeDatasetID
-          let checkColor: Color = {
-            if !ds.isOverlayed { return .secondary }
-            if isSelected { return .red }
-            return colorMap[ds.id] ?? .teal
-          }()
+        ForEach(Array(project.datasets.enumerated()), id: \.element.id) { index, ds in
+          let isActive = ds.id == (store.activeDataset?.id ?? project.activeDatasetID)
+          let swatchColor = swatchColorFor(dataset: ds, isActive: isActive, index: index)
 
           HStack(spacing: 8) {
             Button {
-              store.toggleOverlay(ds.id)
+              if !isActive {
+                store.toggleOverlay(ds.id)
+              }
             } label: {
-              Image(systemName: ds.isOverlayed ? "checkmark.circle.fill" : "circle")
-                .foregroundColor(checkColor)
+              Image(systemName: isActive ? "record.circle.fill" : (ds.isOverlayed ? "checkmark.circle.fill" : "circle"))
+                .foregroundColor(isActive ? .red : (ds.isOverlayed ? swatchColor : .secondary))
             }
-            .buttonStyle(.plain)
-            .help(overlayHelpText(for: project.calibrationTask))
+            .buttonStyle(.borderless)
+            .help(isActive ? "Active curve (always plotted)" : "Toggle curve overlay on graph")
 
             VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 5) {
-                if isSelected {
-                  Circle()
-                    .fill(Color.red)
-                    .frame(width: 6, height: 6)
-                }
-                Text(ds.displayTitle)
-                  .font(.caption.weight(isSelected ? .bold : .medium))
-                  .lineLimit(1)
-              }
-              Text(datasetSubtitle(for: ds, task: project.calibrationTask))
-                .font(.caption2)
+              Text(ds.displayTitle)
+                .font(.callout.weight(isActive ? .semibold : .regular))
+                .lineLimit(1)
+
+              Text("\(ds.metadata.devTime) @ \(ds.metadata.formattedTemp) • EI \(ds.metadata.testedEI)")
+                .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             }
 
             Spacer(minLength: 0)
           }
-          .padding(.vertical, 4)
+          .padding(.vertical, 3)
           .padding(.horizontal, 6)
-          .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
+          .background(isActive ? Color.accentColor.opacity(0.15) : Color.clear)
           .cornerRadius(6)
           .contentShape(Rectangle())
           .onTapGesture {
-            store.selectDataset(ds.id)
+            store.selectFilmStrip(ds.id)
           }
           .contextMenu {
-            Button("Duplicate Dataset") {
-              store.duplicateDataset(ds)
+            Button("Duplicate Film Strip") {
+              store.duplicateFilmStrip(ds)
             }
-            Button("Delete Dataset", role: .destructive) {
-              store.deleteDataset(ds.id)
+            Button("Delete Film Strip", role: .destructive) {
+              store.deleteFilmStrip(ds.id)
             }
             .disabled(project.datasets.count <= 1)
           }
         }
       }
       .listStyle(.sidebar)
+      .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+        for provider in providers {
+          _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            guard let url else { return }
+            let ext = url.pathExtension.lowercased()
+            if ext == "filmstrip" || ext == "csv" {
+              Task { @MainActor in
+                store.importFilmStrip(from: url)
+              }
+            }
+          }
+        }
+        return true
+      }
 
       Divider()
 
-      VStack(spacing: 6) {
+      HStack(spacing: 6) {
         Button {
-          store.addNewDataset()
+          store.addNewFilmStrip()
         } label: {
-          Label("New Dataset", systemImage: "plus.rectangle.on.rectangle")
-            .frame(maxWidth: .infinity)
+          Image(systemName: "plus")
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 5))
+        .controlSize(.small)
+        .help("Add New Film Strip to Project")
 
         Button {
-          store.importCSVAsDataset()
+          if let active = store.activeDataset {
+            store.deleteFilmStrip(active.id)
+          }
         } label: {
-          Label("Import CSV Dataset…", systemImage: "square.and.arrow.down")
-            .frame(maxWidth: .infinity)
+          Image(systemName: "minus")
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 5))
+        .controlSize(.small)
+        .disabled(project.datasets.count <= 1)
+        .help("Remove Selected Film Strip")
 
-        #if DEBUG
-        Button {
-          store.loadSampleProjectForCurrentTask()
-        } label: {
-          Label("Load Task Sample", systemImage: "flask")
-            .frame(maxWidth: .infinity)
-        }
-        #endif
+        Spacer()
       }
-      .padding(10)
+      .padding(8)
+      .background(Color(NSColor.controlBackgroundColor))
     }
     .background(Color(NSColor.controlBackgroundColor))
   }
 
-  private func overlayHelpText(for task: CalibrationTask) -> String {
-    switch task {
-    case .kodakContrastIndex:
-      return "Overlay curve & include in Time/C.I. fit"
-    case .ilfordAverageGradient:
-      return "Overlay curve & include in Time/Ḡ fit"
-    case .temperatureConstantK:
-      return "Overlay curve & include in Temperature (k) fit"
-    case .isoFilmSpeed:
-      return "Overlay curve & include in ISO 6:1993 Annex A speed fit"
+  private func swatchColorFor(dataset: DensityDataset, isActive: Bool, index: Int) -> Color {
+    if isActive { return .red }
+    let overlays = project.datasets.filter { $0.id != store.activeDataset?.id && $0.isOverlayed }
+    if let pos = overlays.firstIndex(where: { $0.id == dataset.id }) {
+      return GraphPaperCanvas.overlayColors[pos % GraphPaperCanvas.overlayColors.count]
     }
-  }
-
-  private func datasetSubtitle(for ds: DensityDataset, task: CalibrationTask) -> String {
-    switch task {
-    case .temperatureConstantK:
-      return "\(ds.metadata.formattedTemp) • \(ds.metadata.devTime) • \(ds.metadata.developer)"
-    default:
-      return "\(ds.metadata.filmStock) • \(ds.metadata.devTime)"
-    }
+    return .secondary
   }
 }

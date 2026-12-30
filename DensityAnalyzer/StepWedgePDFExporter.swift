@@ -28,11 +28,13 @@
 //   24/12/2026  Paul Willmott - StepWedgePDFExporter.swift created
 //   27/12/2026  Paul Willmott - Widened Shutter column for reciprocity values,
 //                               highlighted clamped steps & 2-space indentation
-//   28/12/2026  Paul Willmott - Simplified title to Step-Wedge Cheat Sheet,
+//   28/12/2026  Paul Willmott - Simplified title to Step-Wedge Control Sheet,
 //                               placed Date on separate line above Lens, and
 //                               replaced Notes column with Shot checkbox column
 //   28/12/2026  Paul Willmott - Truncated long custom sheet titles cleanly to
 //                               fit page width
+//   30/12/2026  Paul Willmott - Placed Film Batch Number and Film Expiry Date on
+//                               separate lines in Step-Wedge Control Sheet header
 // -----------------------------------------------------------------------------
 
 import AppKit
@@ -45,8 +47,10 @@ enum StepWedgePDFExporter {
     steps: [ExposureStep],
     filmStock: String,
     boxISO: Int,
+    filmBatchNumber: String = "",
+    filmExpiryDate: String = "",
     lensName: String,
-    title: String = "Step-Wedge Cheat Sheet"
+    title: String = "Step-Wedge Control Sheet"
   ) {
     let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
     printInfo.paperSize = NSSize(width: 612, height: 792)
@@ -61,6 +65,8 @@ enum StepWedgePDFExporter {
       steps: steps,
       filmStock: filmStock,
       boxISO: boxISO,
+      filmBatchNumber: filmBatchNumber,
+      filmExpiryDate: filmExpiryDate,
       lensName: lensName,
       title: title
     )
@@ -81,6 +87,8 @@ enum StepWedgePDFExporter {
     steps: [ExposureStep],
     filmStock: String,
     boxISO: Int,
+    filmBatchNumber: String,
+    filmExpiryDate: String,
     lensName: String,
     title: String
   ) {
@@ -112,11 +120,22 @@ enum StepWedgePDFExporter {
       y += 14
     }
 
-    let filmLine = filmStock.isEmpty
-      ? "Box ISO \(boxISO)"
-      : "Film: \(filmStock) (ISO \(boxISO))"
+    let filmLine = filmStock.isEmpty ? "Box ISO \(boxISO)" : "Film: \(filmStock) (ISO \(boxISO))"
     filmLine.draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
-    y += 22
+    y += 14
+
+    if !filmBatchNumber.isEmpty {
+      "Batch: \(filmBatchNumber)".draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
+      y += 14
+    }
+
+    if !filmExpiryDate.isEmpty {
+      "Expiry: \(filmExpiryDate)".draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 14), withAttributes: subAttrs)
+      y += 14
+    }
+
+    y += 8
+
     let colFrame:    (x: CGFloat, w: CGFloat) = (margin,       46)
     let colZone:     (x: CGFloat, w: CGFloat) = (margin + 54,  112)
     let colAperture: (x: CGFloat, w: CGFloat) = (margin + 174, 62)
@@ -153,7 +172,7 @@ enum StepWedgePDFExporter {
     let truncatingStyle = NSMutableParagraphStyle()
     truncatingStyle.lineBreakMode = .byTruncatingTail
 
-    let rowSpacing: CGFloat = steps.count > 14 ? 18.5 : 23.0
+    let rowSpacing: CGFloat = steps.count > 14 ? 18.0 : 22.0
     let fontSize: CGFloat = steps.count > 14 ? 8.5 : 9.5
 
     for step in steps {
@@ -198,13 +217,25 @@ private final class PrintableSheetView: NSView {
   let steps: [ExposureStep]
   let filmStock: String
   let boxISO: Int
+  let filmBatchNumber: String
+  let filmExpiryDate: String
   let lensName: String
   let title: String
 
-  init(steps: [ExposureStep], filmStock: String, boxISO: Int, lensName: String, title: String) {
+  init(
+    steps: [ExposureStep],
+    filmStock: String,
+    boxISO: Int,
+    filmBatchNumber: String,
+    filmExpiryDate: String,
+    lensName: String,
+    title: String
+  ) {
     self.steps = steps
     self.filmStock = filmStock
     self.boxISO = boxISO
+    self.filmBatchNumber = filmBatchNumber
+    self.filmExpiryDate = filmExpiryDate
     self.lensName = lensName
     self.title = title
     super.init(frame: NSRect(x: 0, y: 0, width: 612, height: 792))
@@ -223,6 +254,8 @@ private final class PrintableSheetView: NSView {
       steps: steps,
       filmStock: filmStock,
       boxISO: boxISO,
+      filmBatchNumber: filmBatchNumber,
+      filmExpiryDate: filmExpiryDate,
       lensName: lensName,
       title: title
     )

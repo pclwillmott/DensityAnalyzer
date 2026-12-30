@@ -30,13 +30,15 @@
 //                               isSensitometric flag & defaultProjectName
 //   28/12/2026  Paul Willmott - Removed developNegative case in favor of
 //                               standalone .filmworkflow documents
+//   30/12/2026  Paul Willmott - Merged kodakContrastIndex and
+//                               ilfordAverageGradient into unified
+//                               developmentTime task & removed IlfordGBarTarget
 // -----------------------------------------------------------------------------
 
 import Foundation
 
 enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
-  case kodakContrastIndex = "kodak_ci"
-  case ilfordAverageGradient = "ilford_gbar"
+  case developmentTime = "dev_time"
   case temperatureConstantK = "temp_k"
   case isoFilmSpeed = "iso_speed"
 
@@ -44,10 +46,8 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var shortTitle: String {
     switch self {
-    case .kodakContrastIndex:
-      return "Kodak C.I. Time"
-    case .ilfordAverageGradient:
-      return "Ilford Ḡ Time"
+    case .developmentTime:
+      return "Dev Time (C.I. / Ḡ)"
     case .temperatureConstantK:
       return "Temp Constant (k)"
     case .isoFilmSpeed:
@@ -57,10 +57,8 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var menuTitle: String {
     switch self {
-    case .kodakContrastIndex:
-      return "Kodak Contrast Index (C.I.) Time"
-    case .ilfordAverageGradient:
-      return "Ilford Average Gradient (Ḡ) Time"
+    case .developmentTime:
+      return "Development Time (Kodak C.I. & Ilford Ḡ)"
     case .temperatureConstantK:
       return "Temperature Decay Constant (k)"
     case .isoFilmSpeed:
@@ -70,10 +68,8 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var subtitle: String {
     switch self {
-    case .kodakContrastIndex:
-      return "Calculate development time for target Kodak Contrast Index"
-    case .ilfordAverageGradient:
-      return "Calculate development time for target Ilford Average Gradient (Ḡ)"
+    case .developmentTime:
+      return "Solve development time for target Kodak C.I. and Ilford Average Gradient (Ḡ)"
     case .temperatureConstantK:
       return "Solve Arrhenius thermal decay constant (k) & Q₁₀ factor"
     case .isoFilmSpeed:
@@ -83,10 +79,8 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var systemImage: String {
     switch self {
-    case .kodakContrastIndex:
+    case .developmentTime:
       return "chart.line.uptrend.xyaxis"
-    case .ilfordAverageGradient:
-      return "ruler"
     case .temperatureConstantK:
       return "thermometer.medium"
     case .isoFilmSpeed:
@@ -96,25 +90,14 @@ enum CalibrationTask: String, CaseIterable, Identifiable, Codable {
 
   var defaultProjectName: String {
     switch self {
-    case .kodakContrastIndex:
-      return "Kodak C.I. Calibration"
-    case .ilfordAverageGradient:
-      return "Ilford Ḡ Calibration"
+    case .developmentTime:
+      return "Development Time Calibration"
     case .temperatureConstantK:
       return "Temperature Constant (k) Test"
     case .isoFilmSpeed:
       return "ISO 6:1993 Speed Test"
     }
   }
-}
-
-enum IlfordGBarTarget: String, CaseIterable, Identifiable, Codable {
-  case diffusion = "Diffusion (Target Ḡ 0.62)"
-  case condenser = "Condenser (Target Ḡ 0.55)"
-
-  var id: String { rawValue }
-  var targetGBar: Double { self == .diffusion ? 0.62 : 0.55 }
-  var shortName: String { self == .diffusion ? "Diffusion" : "Condenser" }
 }
 
 struct TemperatureConstantResult {

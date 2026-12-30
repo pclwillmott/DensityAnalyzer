@@ -27,6 +27,10 @@
 //
 //   27/12/2026  Paul Willmott - Multi-curve solvers for Kodak C.I., Ilford Ḡ,
 //                               Arrhenius Temperature Constant k & ISO 6:1993
+//   30/12/2026  Paul Willmott - Added target-convergence confidence (100% on
+//                               exact match, 95–99% within ±0.015 darkroom
+//                               tolerance), local bracket regression & explicit
+//                               diagnostics for identical or inverted strips
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -35,8 +39,19 @@ struct ContrastTimeFitResult {
   let recommendedMinutes: Double
   let targetValue: Double
   let sampleCount: Int
+  let confidencePercent: Int
+  let isExtrapolated: Bool
+  let isTargetConverged: Bool
+  let rSquared: Double?
+  let confidenceSummary: String
   let formattedRecommendation: String
   let detailText: String
+}
+
+enum ContrastTimeEvaluation {
+  case solved(ContrastTimeFitResult)
+  case invalidData(String)
+  case insufficientSamples
 }
 
 extension DensityAnalyzerEngine {
@@ -44,62 +59,163 @@ extension DensityAnalyzerEngine {
     curves: [PinnedCurveTest],
     targetCI: Double
   ) -> ContrastTimeFitResult? {
-    let valid = curves.filter { $0.devTimeMinutes > 0 && $0.contrastIndex > 0 }
-    guard valid.count >= 2 else { return nil }
-
-    // Fit C.I. = a + b * ln(t)
-    let xs = valid.map { log($0.devTimeMinutes) }
-    let ys = valid.map { $0.contrastIndex }
-    guard let (a, b) = linearRegression(xs: xs, ys: ys), abs(b) > 1e-6 else { return nil }
-
-    let rawMinutes = exp((targetCI - a) / b)
-    let clampedMinutes = min(60.0, max(1.0, rawMinutes))
-    let formattedTime = DevTimeFormatter.formatMMSS(minutes: clampedMinutes, roundToFiveSeconds: true)
-
-    return ContrastTimeFitResult(
-      recommendedMinutes: clampedMinutes,
-      targetValue: targetCI,
-      sampleCount: valid.count,
-      formattedRecommendation: "Target C.I. \(String(format: "%.2f", targetCI)) → \(formattedTime) (from \(valid.count) strips)",
-      detailText: "Logarithmic Time / C.I. regression across \(valid.count) checked test strips."
-    )
+    if case .solved(let res) = evaluateTimeForTargetCI(curves: curves, targetCI: targetCI) {
+      return res
+    }
+    return nil
   }
 
   static func fitTimeForTargetIlfordGBar(
     curves: [PinnedCurveTest],
     targetGBar: Double
   ) -> ContrastTimeFitResult? {
-    let valid = curves.compactMap { curve -> (time: Double, gBar: Double)? in
-      guard curve.devTimeMinutes > 0, let g = curve.ilfordGBar, g > 0 else { return nil }
-      return (curve.devTimeMinutes, g)
+    if case .solved(let res) = evaluateTimeForTargetIlfordGBar(curves: curves, targetGBar: targetGBar) {
+      return res
     }
-    guard valid.count >= 2 else { return nil }
+    return nil
+  }
 
-    // Fit Ḡ = a + b * ln(t)
-    let xs = valid.map { log($0.time) }
-    let ys = valid.map { $0.gBar }
-    guard let (a, b) = linearRegression(xs: xs, ys: ys), abs(b) > 1e-6 else { return nil }
-
-    let rawMinutes = exp((targetGBar - a) / b)
-    let clampedMinutes = min(60.0, max(1.0, rawMinutes))
-    let formattedTime = DevTimeFormatter.formatMMSS(minutes: clampedMinutes, roundToFiveSeconds: true)
-
-    return ContrastTimeFitResult(
-      recommendedMinutes: clampedMinutes,
-      targetValue: targetGBar,
-      sampleCount: valid.count,
-      formattedRecommendation: "Target Ilford Ḡ \(String(format: "%.2f", targetGBar)) → \(formattedTime) (from \(valid.count) strips)",
-      detailText: "Logarithmic Time / Ḡ regression across \(valid.count) checked test strips."
+  static func evaluateTimeForTargetCI(
+    curves: [PinnedCurveTest],
+    targetCI: Double
+  ) -> ContrastTimeEvaluation {
+    let samples = curves.compactMap { curve -> (time: Double, contrast: Double)? in
+      guard curve.devTimeMinutes > 0, curve.contrastIndex > 0 else { return nil }
+      return (curve.devTimeMinutes, curve.contrastIndex)
+    }
+    return evaluateContrastFit(
+      samples: samples,
+      targetValue: targetCI,
+      metricLabel: "C.I."
     )
   }
 
+  static func evaluateTimeForTargetIlfordGBar(
+    curves: [PinnedCurveTest],
+    targetGBar: Double
+  ) -> ContrastTimeEvaluation {
+    let samples = curves.compactMap { curve -> (time: Double, contrast: Double)? in
+      guard curve.devTimeMinutes > 0, let g = curve.ilfordGBar, g > 0 else { return nil }
+      return (curve.devTimeMinutes, g)
+    }
+    return evaluateContrastFit(
+      samples: samples,
+      targetValue: targetGBar,
+      metricLabel: "Ilford Ḡ"
+    )
+  }
+
+  private static func evaluateContrastFit(
+    samples: [(time: Double, contrast: Double)],
+    targetValue: Double,
+    metricLabel: String
+  ) -> ContrastTimeEvaluation {
+    guard samples.count >= 2 else { return .insufficientSamples }
+
+    let activeSamples: [(time: Double, contrast: Double)]
+    if samples.count >= 4 {
+      activeSamples = Array(
+        samples
+          .sorted { abs($0.contrast - targetValue) < abs($1.contrast - targetValue) }
+          .prefix(3)
+      )
+    } else {
+      activeSamples = samples
+    }
+
+    let xs = activeSamples.map { log($0.time) }
+    let ys = activeSamples.map { $0.contrast }
+
+    guard let (a, b) = linearRegression(xs: xs, ys: ys) else {
+      return .invalidData("Selected strips have identical development times—use strips with different times.")
+    }
+    guard b > 1e-6 else {
+      return .invalidData("Selected strips show inverted contrast vs. time (longer time has lower \(metricLabel)). Verify each strip's development time.")
+    }
+
+    let rawMinutes = exp((targetValue - a) / b)
+    let clampedMinutes = min(60.0, max(1.0, rawMinutes))
+    let formattedTime = DevTimeFormatter.formatMMSS(minutes: clampedMinutes, roundToFiveSeconds: true)
+
+    let minY = ys.min() ?? targetValue
+    let maxY = ys.max() ?? targetValue
+    let spanY = max(0.02, maxY - minY)
+    let closestDelta = ys.map { abs($0 - targetValue) }.min() ?? 1.0
+    let isTargetConverged = closestDelta <= 0.015
+    let isExtrapolated = !isTargetConverged && ((targetValue < minY - 0.005) || (targetValue > maxY + 0.005))
+
+    var rSquared: Double? = nil
+    if activeSamples.count >= 3 {
+      let meanY = ys.reduce(0, +) / Double(ys.count)
+      let ssTot = ys.reduce(0) { $0 + pow($1 - meanY, 2) }
+      let ssRes = zip(xs, ys).reduce(0) { acc, pair in
+        let predicted = a + b * pair.0
+        return acc + pow(pair.1 - predicted, 2)
+      }
+      if ssTot > 1e-9 {
+        rSquared = max(0.0, min(1.0, 1.0 - (ssRes / ssTot)))
+      }
+    }
+
+    let confidencePercent: Int
+    if closestDelta <= 0.005 {
+      confidencePercent = 100
+    } else if closestDelta <= 0.015 {
+      let fraction = (0.015 - closestDelta) / 0.010
+      confidencePercent = Int((95.0 + fraction * 4.0).rounded())
+    } else {
+      var score: Double
+      if let r2 = rSquared {
+        score = 72.0 + (r2 * 22.0)
+      } else {
+        let minT = activeSamples.map(\.time).min() ?? 1.0
+        let maxT = activeSamples.map(\.time).max() ?? 1.0
+        let ratio = maxT / max(0.1, minT)
+        score = ratio >= 1.25 ? 82.0 : 74.0
+      }
+
+      if isExtrapolated {
+        let overshoot = targetValue < minY ? (minY - targetValue) : (targetValue - maxY)
+        let relativeOvershoot = overshoot / spanY
+        score -= min(28.0, 12.0 + relativeOvershoot * 16.0)
+      }
+
+      confidencePercent = Int(max(25.0, min(94.0, score.rounded())))
+    }
+
+    var summaryParts: [String] = []
+    if closestDelta <= 0.005 {
+      summaryParts.append("Target verified")
+    } else if closestDelta <= 0.015 {
+      summaryParts.append("Within darkroom tolerance (±0.015)")
+    } else {
+      summaryParts.append("\(activeSamples.count)-strip fit")
+      if let r2 = rSquared {
+        summaryParts.append(String(format: "R² = %.3f", r2))
+      }
+      summaryParts.append(isExtrapolated ? "Extrapolated" : "Interpolated")
+    }
+    let confidenceSummary = summaryParts.joined(separator: " • ")
+
+    return .solved(ContrastTimeFitResult(
+      recommendedMinutes: clampedMinutes,
+      targetValue: targetValue,
+      sampleCount: activeSamples.count,
+      confidencePercent: confidencePercent,
+      isExtrapolated: isExtrapolated,
+      isTargetConverged: isTargetConverged,
+      rSquared: rSquared,
+      confidenceSummary: confidenceSummary,
+      formattedRecommendation: "Target \(metricLabel) \(String(format: "%.2f", targetValue)) → \(formattedTime) (\(confidencePercent)% confidence)",
+      detailText: "Logarithmic Time / \(metricLabel) regression (\(confidenceSummary))."
+    ))
+  }
   static func fitTemperatureConstantK(
     curves: [PinnedCurveTest]
   ) -> TemperatureConstantResult? {
     let valid = curves.filter { $0.devTimeMinutes > 0 }
     guard valid.count >= 2 else { return nil }
 
-    // Fit ln(t) = a - k * T
     let temps = valid.map { $0.temperatureC }
     let distinctTemps = Set(temps.map { ($0 * 10.0).rounded() })
     guard distinctTemps.count >= 2 else { return nil }
@@ -163,7 +279,6 @@ extension DensityAnalyzerEngine {
       }
     }
 
-    // Relative log E is anchored at Zone V (0 EV = 1.50 on the 0.0–3.0 scale)
     let log10Hm = log10ZoneV + (targetRelLogEm - 1.50)
     let rounded = ISO6SpeedTable.lookup(log10Hm: log10Hm)
     let formattedISO = "ISO \(rounded.arithmetic)/\(rounded.logarithmic)°"

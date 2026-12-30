@@ -28,6 +28,8 @@
 //   24/12/2026  Paul Willmott - StepWedgeCalculator.swift created
 //   27/12/2026  Paul Willmott - Added reciprocity failure shutter compensation
 //                               for selected film stock & clamped step flagging
+//   30/12/2026  Paul Willmott - Used settings.validApertures(for:) to enforce
+//                               separate step-wedge min/max aperture bounds
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -44,7 +46,7 @@ struct StepWedgeCalculator {
     let lens = settings.effectiveLensProfile
     let reciprocity = FilmStockPreset.reciprocityModel(for: filmStock)
     let useHalfStops = (wedgeMode == .twentyOneStep) && lens.supportsHalfStops
-    let usableApertures = lens.availableApertures(allowHalfStops: useHalfStops)
+    let usableApertures = settings.validApertures(for: wedgeMode)
       .sorted { $0.rawValue > $1.rawValue }
 
     let usableShutters = settings.validShutters

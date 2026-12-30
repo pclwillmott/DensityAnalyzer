@@ -26,26 +26,27 @@
 // Revision History:
 //
 //   24/12/2026  Paul Willmott - ContentView.swift created
-//   27/12/2026  Paul Willmott - Added Project Launcher, Create Project Assistant
-//                               sheet, Develop Negative 2-panel mode, and
-//                               toggleable Graph Paper canvas
-//   28/12/2026  Paul Willmott - Default & reset selectedTab to .parameters and
-//                               moved Camera Exposure tab to standalone view
-//   28/12/2026  Paul Willmott - Added Timer & Export PDF buttons to top action
-//                               bar and field-tool shortcuts on Project Launcher
-//   28/12/2026  Paul Willmott - Routed .filmworkflow documents to FilmWorkflowView,
-//                               removed .developNegative branching & added
-//                               Create Film Workflow export from calibrations
-//   28/12/2026  Paul Willmott - Presented NewFilmWorkflowAssistantView sheet
-//                               before saving new .filmworkflow files
+//   27/12/2026  Paul Willmott - Added Project Launcher, Create Project Assistant,
+//                               Parameters/Data 2-tab workspace, toggleable Graph
+//                               Paper & 2-space indentation
+//   28/12/2026  Paul Willmott - Added FilmWorkflowView routing, New Film
+//                               Workflow sheet, Export Film Workflow button &
+//                               unified Recent Files launcher
+//   30/12/2026  Paul Willmott - Unified right-panel card backdrop, matched
+//                               .headline headers, wired dataset & rows to
+//                               SensitometricReadoutsCard & simplified welcome
+//                               view to minimal Apple-style action card
+//   30/12/2026  Paul Willmott - Standardized ProcessTemplateStore &
+//                               importFilmStrip naming and restored US Letter
+//                               (612:792) aspect ratio on GraphPaperCanvas
 // -----------------------------------------------------------------------------
 
 import SwiftUI
 import AppKit
 
-enum CenterPanelTab: String, CaseIterable, Identifiable {
+enum WorkspaceTab: String, CaseIterable, Identifiable {
   case parameters = "Parameters"
-  case data = "Dataset Data"
+  case data = "Data"
 
   var id: String { rawValue }
 }
@@ -53,195 +54,260 @@ enum CenterPanelTab: String, CaseIterable, Identifiable {
 struct ContentView: View {
   @Bindable var store: ProjectStore
   @Bindable var lensStore: LensLibraryStore
+  @Bindable var workflowStore: ProcessTemplateStore
   @Binding var showGraphPaper: Bool
 
-  @Environment(\.openWindow) private var openWindow
+  @State private var selectedTab: WorkspaceTab = .parameters
   @State private var showSidebar: Bool = true
-  @State private var selectedTab: CenterPanelTab = .parameters
-
-  @State private var analyzedRows: [ZoneDensityRow] = []
-  @State private var analysisResult: CurveAnalysisResult = DensityAnalyzerEngine.analyze(
-    mode: .elevenStep,
-    basePlusFogText: "0.11",
-    rawInputs: [:],
-    testedEI: 125
-  ).result
-  @State private var overlayCurves: [PinnedCurveTest] = []
-
   var body: some View {
     Group {
-      if let workflow = store.filmWorkflow {
+      if let project = store.project, let dataset = store.activeDataset {
+        let computed = DensityAnalyzerEngine.analyze(
+          mode: dataset.wedgeMode,
+          basePlusFogText: dataset.basePlusFog,
+          rawInputs: dataset.rawInputs,
+          testedEI: dataset.metadata.testedEI
+        )
+        let overlays = buildOverlayCurves(project: project, activeDatasetID: dataset.id)
+
+        projectWorkspaceView(
+          project: project,
+          dataset: dataset,
+          analyzedRows: computed.rows,
+          analysisResult: computed.result,
+          overlayCurves: overlays
+        )
+        .focusedSceneValue(
+          \.analyzerState,
+          AnalyzerDocumentState(
+            mode: dataset.wedgeMode,
+            basePlusFog: dataset.basePlusFog,
+            rows: computed.rows,
+            analysis: computed.result,
+            metadata: dataset.metadata,
+            pinnedCurves: overlays,
+            onImportCSV: { store.importFilmStrip() },
+            onExportFilmWorkflow: {
+              let templateSnapshot = workflowStore.recommendedTemplate(for: dataset)
+              _ = store.exportCalibrationToFilmWorkflow(
+                analysis: computed.result,
+                overlayCurves: overlays,
+                templateSnapshot: templateSnapshot
+              )
+            }
+          )
+        )
+      } else if let workflow = store.filmWorkflow {
         FilmWorkflowView(store: store, workflow: workflow)
-      } else if let project = store.project, let dataset = store.activeDataset {
-        VStack(spacing: 0) {
-          topActionBar(project: project, dataset: dataset)
-          Divider()
-
-          HSplitView {
-            if showSidebar {
-              ProjectSidebarView(store: store, project: project)
-                .frame(minWidth: 235, idealWidth: 265, maxWidth: 380)
-            }
-
-            centerPanel(project: project, dataset: dataset)
-              .frame(
-                minWidth: 380,
-                idealWidth: 490,
-                maxWidth: showGraphPaper ? 760 : .infinity
-              )
-
-            if showGraphPaper {
-              GraphPaperCanvas(
-                rows: analyzedRows,
-                analysis: analysisResult,
-                metadata: dataset.metadata,
-                pinnedCurves: overlayCurves,
-                calibrationTask: project.calibrationTask,
-                showBlankPaperOnly: false
-              )
-              .aspectRatio(612.0 / 792.0, contentMode: .fit)
-              .shadow(radius: 3)
-              .padding(12)
-              .frame(minWidth: 420, idealWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
-              .background(Color(NSColor.underPageBackgroundColor))
-            }
-          }
-        }
+          .focusedSceneValue(\.analyzerState, nil)
+      } else if let strip = store.filmStrip {
+        FilmStripEditorView(store: store, strip: strip)
+          .focusedSceneValue(\.analyzerState, nil)
       } else {
         projectLauncherView
+          .focusedSceneValue(\.analyzerState, nil)
       }
     }
-    .frame(minWidth: 960, minHeight: 680)
+    .frame(minWidth: 1020, minHeight: 660)
+    .onChange(of: store.project?.id) {
+      selectedTab = .parameters
+    }
     .sheet(isPresented: $store.isShowingNewProjectAssistant) {
       NewProjectAssistantView(store: store)
     }
     .sheet(isPresented: $store.isShowingNewFilmWorkflowAssistant) {
-      NewFilmWorkflowAssistantView(store: store)
+      NewFilmWorkflowAssistantView(store: store, workflowStore: workflowStore)
     }
-    .onAppear { recalculateAll() }
-    .onChange(of: store.project?.id) {
-      selectedTab = .parameters
-    }
-    .onChange(of: store.project) { recalculateAll() }
-    .focusedSceneValue(\.analyzerState, currentDocumentState)
   }
 
-  private var currentDocumentState: AnalyzerDocumentState? {
-    guard store.filmWorkflow == nil,
-          let dataset = store.activeDataset else { return nil }
-    return AnalyzerDocumentState(
-      mode: dataset.wedgeMode,
-      basePlusFog: dataset.basePlusFog,
-      rows: analyzedRows,
-      analysis: analysisResult,
-      metadata: dataset.metadata,
-      pinnedCurves: overlayCurves,
-      onImportCSV: { store.importCSVAsDataset() }
-    )
+  private func buildOverlayCurves(project: DensityProject, activeDatasetID: UUID) -> [PinnedCurveTest] {
+    project.datasets
+      .filter { $0.id != activeDatasetID && $0.isOverlayed }
+      .compactMap { ds in
+        let out = DensityAnalyzerEngine.analyze(
+          mode: ds.wedgeMode,
+          basePlusFogText: ds.basePlusFog,
+          rawInputs: ds.rawInputs,
+          testedEI: ds.metadata.testedEI
+        )
+        let pts = out.rows.filter { !$0.isBasePlusFog }.compactMap { r -> CGPoint? in
+          guard let raw = r.rawDensity else { return nil }
+          return CGPoint(x: r.logE, y: raw)
+        }
+        guard !pts.isEmpty else { return nil }
+        let mins = DevTimeFormatter.parseMinutes(from: ds.metadata.devTime) ?? 10.0
+        let ci = out.result.contrastIndexData?.contrastIndex ?? 0.56
+        return PinnedCurveTest(
+          id: ds.id,
+          label: ds.displayTitle,
+          devTimeMinutes: mins,
+          temperatureC: ds.metadata.temperatureC,
+          testedEI: ds.metadata.testedEI,
+          contrastIndex: ci,
+          ilfordGBar: out.result.ilfordGBar,
+          isoLogEm: out.result.isoPointData?.relativeLogEm,
+          isoDeltaD: out.result.isoPointData?.deltaD,
+          points: pts
+        )
+      }
   }
-  private var projectLauncherView: some View {
-    let recentURLs = NSDocumentController.shared.recentDocumentURLs.filter { url in
-      let ext = url.pathExtension.lowercased()
-      return (ext == "densityproj" || ext == "filmworkflow") && FileManager.default.fileExists(atPath: url.path)
-    }
+  private func projectWorkspaceView(
+    project: DensityProject,
+    dataset: DensityDataset,
+    analyzedRows: [ZoneDensityRow],
+    analysisResult: CurveAnalysisResult,
+    overlayCurves: [PinnedCurveTest]
+  ) -> some View {
+    VStack(spacing: 0) {
+      topActionBar(dataset: dataset)
+      Divider()
 
-    return VStack(spacing: 22) {
-      Spacer()
-
-      Image(nsImage: NSApp.applicationIconImage)
-        .resizable()
-        .interpolation(.high)
-        .aspectRatio(contentMode: .fit)
-        .frame(width: 240, height: 240)
-
-      VStack(spacing: 6) {
-        Text("Film Density & EI Analyzer")
-          .font(.largeTitle.bold())
-        Text("Black-and-white sensitometry, film workflows, and darkroom development timer.")
-          .font(.subheadline)
-          .foregroundColor(.secondary)
-      }
-
-      HStack(spacing: 12) {
-        Button {
-          store.beginNewProjectFlow()
-        } label: {
-          Label("New Calibration Project…", systemImage: "chart.xyaxis.line")
-            .frame(minWidth: 185)
+      HSplitView {
+        if showSidebar {
+          ProjectSidebarView(store: store, project: project)
+            .frame(minWidth: 225, idealWidth: 250, maxWidth: 340)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
 
-        Button {
-          store.beginNewFilmWorkflowFlow()
-        } label: {
-          Label("New Film Workflow…", systemImage: "film.stack")
-            .frame(minWidth: 175)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-
-        Button {
-          store.openDocument()
-        } label: {
-          Label("Open…", systemImage: "folder")
-            .frame(minWidth: 115)
-        }
-        .controlSize(.large)
-      }
-
-      HStack(spacing: 12) {
-        Button {
-          openWindow(id: "create-step-wedge")
-        } label: {
-          Label("Create Step Wedge…", systemImage: "camera.aperture")
-        }
-        .controlSize(.regular)
-
-        Button {
-          openWindow(id: "reciprocity")
-        } label: {
-          Label("Reciprocity Cheat Sheet…", systemImage: "clock.arrow.circlepath")
-        }
-        .controlSize(.regular)
-      }
-
-      if !recentURLs.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("RECENT FILES")
-            .font(.caption2.bold())
-            .foregroundColor(.secondary)
-            .padding(.horizontal, 4)
-
-          VStack(spacing: 4) {
-            ForEach(recentURLs.prefix(5), id: \.self) { url in
-              let isWorkflow = url.pathExtension.lowercased() == "filmworkflow"
-              Button {
-                store.openDocument(from: url)
-              } label: {
-                HStack(spacing: 8) {
-                  Image(systemName: isWorkflow ? "film.stack" : "doc.text")
-                    .foregroundColor(isWorkflow ? .teal : .accentColor)
-                  Text(url.deletingPathExtension().lastPathComponent)
-                    .font(.callout.weight(.medium))
-                  Spacer()
-                  Text(isWorkflow ? "Film Workflow" : "Calibration")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                  RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(NSColor.controlBackgroundColor))
-                )
-              }
-              .buttonStyle(.plain)
+        VStack(spacing: 0) {
+          Picker("Workspace Section", selection: $selectedTab) {
+            ForEach(WorkspaceTab.allCases) { tab in
+              Text(tab.rawValue).tag(tab)
             }
           }
+          .pickerStyle(.segmented)
+          .labelsHidden()
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(Color(NSColor.controlBackgroundColor))
+
+          Divider()
+
+          Group {
+            switch selectedTab {
+            case .parameters:
+              ParametersTabView(store: store, project: project, dataset: dataset)
+            case .data:
+              DensityTableView(
+                mode: dataset.wedgeMode,
+                basePlusFog: Binding(
+                  get: { dataset.basePlusFog },
+                  set: { val in store.updateActiveDataset { $0.basePlusFog = val } }
+                ),
+                rawInputs: Binding(
+                  get: { dataset.rawInputs },
+                  set: { val in store.updateActiveDataset { $0.rawInputs = val } }
+                ),
+                rows: analyzedRows
+              )
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 440)
-        .padding(.top, 6)
+        .frame(minWidth: 420, idealWidth: 465, maxWidth: showGraphPaper ? 560 : .infinity)
+        VStack(spacing: 10) {
+          CalibrationSolutionBanner(
+            project: project,
+            dataset: dataset,
+            analysis: analysisResult,
+            overlayCurves: overlayCurves
+          )
+
+          SensitometricReadoutsCard(
+            analysis: analysisResult,
+            dataset: dataset,
+            rows: analyzedRows
+          )
+
+          if showGraphPaper {
+            GraphPaperCanvas(
+              rows: analyzedRows,
+              analysis: analysisResult,
+              metadata: dataset.metadata,
+              pinnedCurves: overlayCurves,
+              calibrationTask: project.calibrationTask,
+              showBlankPaperOnly: false
+            )
+            .background(Color.white)
+            .aspectRatio(612.0 / 792.0, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color(NSColor.separatorColor), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.06), radius: 3, x: 0, y: 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+          } else {
+            Spacer(minLength: 0)
+          }
+        }
+        .padding(12)
+        .background(Color(NSColor.underPageBackgroundColor))
+        .frame(minWidth: 460, idealWidth: 580, maxWidth: .infinity)
+      }
+    }
+  }
+  private var projectLauncherView: some View {
+    VStack(spacing: 0) {
+      Spacer()
+
+      VStack(spacing: 20) {
+        Image(nsImage: NSApp.applicationIconImage)
+          .resizable()
+          .interpolation(.high)
+          .frame(width: 92, height: 92)
+          .shadow(color: .black.opacity(0.14), radius: 6, x: 0, y: 3)
+
+        VStack(spacing: 4) {
+          Text("Film Density & EI Analyzer")
+            .font(.system(size: 24, weight: .bold))
+          Text("Black-and-White Sensitometry & Film Workflows")
+            .font(.subheadline)
+            .foregroundColor(.secondary)
+        }
+
+        VStack(spacing: 0) {
+          WelcomeActionRow(
+            systemImage: "chart.xyaxis.line",
+            tint: .accentColor,
+            title: "New Calibration Project…",
+            shortcut: "⌘N"
+          ) {
+            store.beginNewProjectFlow()
+          }
+
+          Divider()
+            .padding(.leading, 42)
+
+          WelcomeActionRow(
+            systemImage: "film.stack",
+            tint: .teal,
+            title: "New Film Workflow…",
+            shortcut: "⇧⌘N"
+          ) {
+            store.beginNewFilmWorkflowFlow()
+          }
+
+          Divider()
+            .padding(.leading, 42)
+
+          WelcomeActionRow(
+            systemImage: "folder",
+            tint: .secondary,
+            title: "Open…",
+            shortcut: "⌘O"
+          ) {
+            store.openDocument()
+          }
+        }
+        .frame(width: 360)
+        .background(
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color(NSColor.controlBackgroundColor))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .stroke(Color(NSColor.separatorColor), lineWidth: 0.75)
+        )
       }
 
       Spacer()
@@ -249,7 +315,8 @@ struct ContentView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color(NSColor.windowBackgroundColor))
   }
-  private func topActionBar(project: DensityProject, dataset: DensityDataset) -> some View {
+
+  private func topActionBar(dataset: DensityDataset) -> some View {
     HStack(spacing: 10) {
       Button {
         withAnimation(.easeInOut(duration: 0.15)) { showSidebar.toggle() }
@@ -257,14 +324,6 @@ struct ContentView: View {
         Image(systemName: "sidebar.left")
       }
       .help("Toggle Project Sidebar")
-
-      Label(project.calibrationTask.shortTitle, systemImage: project.calibrationTask.systemImage)
-        .font(.caption.weight(.semibold))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Color.accentColor.opacity(0.14))
-        .foregroundColor(.accentColor)
-        .cornerRadius(5)
 
       Text(dataset.displayTitle)
         .font(.headline)
@@ -276,125 +335,150 @@ struct ContentView: View {
         .lineLimit(1)
 
       Spacer(minLength: 0)
-
-      Button {
-        _ = store.exportCalibrationToFilmWorkflow(
-          analysis: analysisResult,
-          overlayCurves: overlayCurves
-        )
-      } label: {
-        Label("Create Film Workflow…", systemImage: "film.stack")
-          .font(.caption.weight(.medium))
-      }
-      .help("Save calibrated EI, time & temperature curve as a .filmworkflow file")
-
-      Button {
-        ReportPDFExporter.exportGraphPaperPDF(
-          rows: analyzedRows,
-          analysis: analysisResult,
-          metadata: dataset.metadata,
-          pinnedCurves: overlayCurves,
-          blankOnly: false
-        )
-      } label: {
-        Label("Export PDF…", systemImage: "arrow.down.doc")
-          .font(.caption.weight(.medium))
-      }
-      .help("Export Plotted Curve as PDF (⇧⌘E)")
-
-      Toggle(isOn: $showGraphPaper) {
-        Label("Graph Paper", systemImage: "chart.xyaxis.line")
-          .font(.caption.weight(.medium))
-      }
-      .toggleStyle(.button)
-      .help("Show or hide the Curve Plotting Graph Paper")
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 8)
   }
+}
 
-  private func centerPanel(project: DensityProject, dataset: DensityDataset) -> some View {
-    VStack(spacing: 0) {
-      Picker("Center Tab", selection: $selectedTab) {
-        ForEach(CenterPanelTab.allCases) { tab in
-          Text(tab.rawValue).tag(tab)
-        }
+private struct WelcomeActionRow: View {
+  let systemImage: String
+  let tint: Color
+  let title: String
+  let shortcut: String
+  let action: () -> Void
+
+  @State private var isHovering: Bool = false
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: systemImage)
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundColor(tint)
+          .frame(width: 22, alignment: .center)
+
+        Text(title)
+          .font(.body.weight(.medium))
+          .foregroundColor(.primary)
+
+        Spacer()
+
+        Text(shortcut)
+          .font(.caption.monospaced())
+          .foregroundColor(.secondary)
       }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-
-      Divider()
-
-      Group {
-        switch selectedTab {
-        case .parameters:
-          ParametersTabView(store: store, project: project, dataset: dataset)
-        case .data:
-          DensityDataTabView(store: store, dataset: dataset, analyzedRows: analyzedRows)
-        }
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      Divider()
-
-      DiagnosticsBarView(
-        project: project,
-        dataset: dataset,
-        analysisResult: analysisResult,
-        overlayCurves: overlayCurves
-      )
+      .padding(.horizontal, 14)
+      .padding(.vertical, 11)
+      .background(isHovering ? Color.primary.opacity(0.05) : Color.clear)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering in
+      isHovering = hovering
     }
   }
-  private func recalculateAll() {
-    guard let project = store.project, let active = store.activeDataset else {
-      analyzedRows = []
-      overlayCurves = []
-      return
-    }
+}
+private struct DensityTableView: View {
+  let mode: WedgeStepMode
+  @Binding var basePlusFog: String
+  @Binding var rawInputs: [Int: String]
+  let rows: [ZoneDensityRow]
 
-    let output = DensityAnalyzerEngine.analyze(
-      mode: active.wedgeMode,
-      basePlusFogText: active.basePlusFog,
-      rawInputs: active.rawInputs,
-      testedEI: active.metadata.testedEI
-    )
-    analyzedRows = output.rows
-    analysisResult = output.result
+  @FocusState private var focusedRowID: Int?
 
-    overlayCurves = project.datasets
-      .filter { $0.id != active.id && $0.isOverlayed }
-      .compactMap { ds -> PinnedCurveTest? in
-        let res = DensityAnalyzerEngine.analyze(
-          mode: ds.wedgeMode,
-          basePlusFogText: ds.basePlusFog,
-          rawInputs: ds.rawInputs,
-          testedEI: ds.metadata.testedEI
-        )
-        let pts = res.rows.filter { !$0.isBasePlusFog }.compactMap { r -> CGPoint? in
-          guard let raw = r.rawDensity else { return nil }
-          return CGPoint(x: r.logE, y: raw)
-        }.sorted { $0.x < $1.x }
-
-        guard !pts.isEmpty else { return nil }
-        let ci = res.result.contrastIndexData?.contrastIndex ?? 0.0
-        let mins = DevTimeFormatter.parseMinutes(from: ds.metadata.devTime) ?? 0.0
-        let summary = ds.metadata.formattedSummary
-        let label = summary.isEmpty ? ds.displayTitle : summary
-
-        return PinnedCurveTest(
-          id: ds.id,
-          label: label,
-          devTimeMinutes: mins,
-          temperatureC: ds.metadata.temperatureC,
-          testedEI: ds.metadata.testedEI,
-          contrastIndex: ci,
-          ilfordGBar: res.result.ilfordGBar,
-          isoLogEm: res.result.isoPointData?.relativeLogEm,
-          isoDeltaD: res.result.isoPointData?.deltaD,
-          points: pts
-        )
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Text("Transmission Density Readings")
+          .font(.headline)
+        Spacer()
+        Button("Clear Readings") {
+          basePlusFog = ""
+          rawInputs = [:]
+        }
+        .controlSize(.small)
       }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background(Color(NSColor.controlBackgroundColor))
+
+      Divider()
+
+      HStack {
+        Text("Step / Zone").frame(width: 135, alignment: .leading)
+        Text("Rel. log E").frame(width: 75, alignment: .trailing)
+        Text("Raw D").frame(width: 90, alignment: .trailing)
+        Text("Net D").frame(width: 75, alignment: .trailing)
+        Spacer()
+      }
+      .font(.caption.weight(.semibold))
+      .foregroundColor(.secondary)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 6)
+      .background(Color(NSColor.controlBackgroundColor))
+
+      Divider()
+
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(rows) { row in
+            HStack {
+              Text(row.stepLabel)
+                .font(.callout.monospacedDigit())
+                .fontWeight(row.isBasePlusFog ? .semibold : .regular)
+                .frame(width: 135, alignment: .leading)
+
+              Text(row.isBasePlusFog ? "—" : String(format: "%.2f", row.logE))
+                .font(.callout.monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 75, alignment: .trailing)
+
+              TextField("0.00", text: Binding(
+                get: {
+                  row.isBasePlusFog ? basePlusFog : (rawInputs[row.id] ?? "")
+                },
+                set: { newVal in
+                  if row.isBasePlusFog {
+                    basePlusFog = newVal
+                  } else {
+                    rawInputs[row.id] = newVal
+                  }
+                }
+              ))
+              .textFieldStyle(.roundedBorder)
+              .multilineTextAlignment(.trailing)
+              .font(.callout.monospacedDigit())
+              .frame(width: 90)
+              .focused($focusedRowID, equals: row.id)
+              .onSubmit {
+                if row.id == -1 {
+                  focusedRowID = 0
+                } else if row.id + 1 < mode.stepCount {
+                  focusedRowID = row.id + 1
+                } else {
+                  focusedRowID = nil
+                }
+              }
+
+              Text(row.netDensity != nil ? String(format: "%.2f", row.netDensity!) : "—")
+                .font(.callout.monospacedDigit())
+                .fontWeight(.medium)
+                .foregroundColor(row.isBasePlusFog ? .secondary : .primary)
+                .frame(width: 75, alignment: .trailing)
+
+              Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(
+              row.isBasePlusFog
+                ? Color.accentColor.opacity(0.08)
+                : (row.id % 2 == 0 ? Color.clear : Color.gray.opacity(0.04))
+            )
+          }
+        }
+      }
+    }
   }
 }

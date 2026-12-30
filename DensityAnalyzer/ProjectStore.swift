@@ -35,6 +35,13 @@
 //                               timer launch context & calibration export
 //   28/12/2026  Paul Willmott - Added beginNewFilmWorkflowFlow() &
 //                               createNewFilmWorkflow(from:) for interim setup
+//   30/12/2026  Paul Willmott - Added standalone .filmstrip document editing,
+//                               nearest-temperature workflow cloning, and
+//                               self-contained template snapshotting
+//   30/12/2026  Paul Willmott - Replaced hyphens with spaces in generated file
+//                               names while keeping central " - " divider
+//   30/12/2026  Paul Willmott - Standardized Film Strip & ProcessTemplate naming
+//                               ("Strip 01", addNewFilmStrip, FilmStripCSVManager)
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -47,6 +54,7 @@ import UniformTypeIdentifiers
 final class ProjectStore {
   var project: DensityProject?
   var filmWorkflow: FilmWorkflowDocument?
+  var filmStrip: DensityDataset?
   var fileURL: URL?
   var hasUnsavedChanges: Bool = false
   var isShowingNewProjectAssistant: Bool = false
@@ -54,12 +62,13 @@ final class ProjectStore {
   var pendingTimerContext: FilmWorkflowLaunchContext?
 
   var hasOpenDocument: Bool {
-    project != nil || filmWorkflow != nil
+    project != nil || filmWorkflow != nil || filmStrip != nil
   }
 
   var activeDocumentTitle: String? {
     if let proj = project { return proj.name }
     if let wf = filmWorkflow { return wf.name }
+    if let strip = filmStrip { return strip.displayTitle }
     return nil
   }
 
@@ -78,6 +87,10 @@ final class ProjectStore {
     appSupportDir.appendingPathComponent("RecoveryFilmWorkflow.json")
   }
 
+  private static var recoveryFilmStripURL: URL {
+    appSupportDir.appendingPathComponent("RecoveryFilmStrip.json")
+  }
+
   init() {
     if let data = try? Data(contentsOf: Self.recoveryProjectURL),
        let recovered = try? JSONDecoder().decode(DensityProject.self, from: data) {
@@ -87,9 +100,14 @@ final class ProjectStore {
               let recoveredWF = try? JSONDecoder().decode(FilmWorkflowDocument.self, from: wfData) {
       self.filmWorkflow = recoveredWF
       self.hasUnsavedChanges = true
+    } else if let stripData = try? Data(contentsOf: Self.recoveryFilmStripURL),
+              let recoveredStrip = try? JSONDecoder().decode(DensityDataset.self, from: stripData) {
+      self.filmStrip = recoveredStrip
+      self.hasUnsavedChanges = true
     } else {
       self.project = nil
       self.filmWorkflow = nil
+      self.filmStrip = nil
       self.hasUnsavedChanges = false
     }
   }
@@ -131,7 +149,7 @@ final class ProjectStore {
     UserDefaultsTemplate.save(from: proj, activeDataset: proj.datasets[idx])
   }
 
-  func selectDataset(_ id: UUID) {
+  func selectFilmStrip(_ id: UUID) {
     guard project != nil, project?.activeDatasetID != id else { return }
     project?.activeDatasetID = id
   }
@@ -144,7 +162,7 @@ final class ProjectStore {
     markDirty()
   }
 
-  func addNewDataset() {
+  func addNewFilmStrip() {
     guard var proj = project else {
       beginNewProjectFlow()
       return
@@ -154,6 +172,8 @@ final class ProjectStore {
     if let current = activeDataset {
       newDS.wedgeMode = current.wedgeMode
       newDS.metadata.filmStock = current.metadata.filmStock
+      newDS.metadata.filmBatchNumber = current.metadata.filmBatchNumber
+      newDS.metadata.filmExpiryDate = current.metadata.filmExpiryDate
       newDS.metadata.testedEI = current.metadata.testedEI
       newDS.metadata.developer = current.metadata.developer
       newDS.metadata.devTime = current.metadata.devTime
@@ -168,18 +188,18 @@ final class ProjectStore {
     markDirty()
   }
 
-  func duplicateDataset(_ dataset: DensityDataset) {
+  func duplicateFilmStrip(_ strip: DensityDataset) {
     guard var proj = project else { return }
-    var copy = dataset
+    var copy = strip
     copy.id = UUID()
-    copy.title = "\(dataset.title) Copy"
+    copy.title = "\(strip.title) Copy"
     proj.datasets.append(copy)
-    proj.activeDatasetID = copy.id
     project = proj
+    project?.activeDatasetID = copy.id
     markDirty()
   }
 
-  func deleteDataset(_ id: UUID) {
+  func deleteFilmStrip(_ id: UUID) {
     guard var proj = project, proj.datasets.count > 1 else { return }
     proj.datasets.removeAll { $0.id == id }
     if proj.activeDatasetID == id, let first = proj.datasets.first {
@@ -188,6 +208,44 @@ final class ProjectStore {
     project = proj
     markDirty()
   }
+  // MARK: - Film Strip (.filmstrip) Mutations
+
+  func updateFilmStrip(_ transform: (inout DensityDataset) -> Void) {
+    guard var strip = filmStrip else { return }
+    let previous = strip
+    transform(&strip)
+    guard strip != previous else { return }
+    filmStrip = strip
+    markDirty()
+  }
+
+  func promoteFilmStripToProject() {
+    guard let strip = filmStrip else { return }
+    guard confirmDiscardIfNeeded() else { return }
+
+    let remembered = UserDefaultsTemplate.load()
+    var ds = strip
+    ds.id = UUID()
+    ds.isOverlayed = true
+
+    let proj = DensityProject(
+      id: UUID(),
+      name: "\(strip.metadata.filmStock) Calibration",
+      calibrationTask: remembered.calibrationTask,
+      enlargerTarget: remembered.enlargerTarget,
+      referenceTempC: remembered.referenceTempC,
+      activeDatasetID: ds.id,
+      datasets: [ds]
+    )
+
+    self.filmStrip = nil
+    self.filmWorkflow = nil
+    self.project = proj
+    self.fileURL = nil
+    self.hasUnsavedChanges = true
+    writeRecoverySnapshot()
+  }
+
   // MARK: - Film Workflow (.filmworkflow) Mutations
 
   func updateFilmWorkflow(_ transform: (inout FilmWorkflowDocument) -> Void) {
@@ -212,17 +270,35 @@ final class ProjectStore {
     let nextTemp = candidates.first(where: { !existingTemps.contains(($0 * 10.0).rounded()) })
       ?? min(28.0, (wf.temperatureProfiles.map(\.temperatureC).max() ?? 20.0) + 1.0)
 
-    let predicted = wf.predictedTime(at: nextTemp)
-    let baseAgitation = wf.activeProfile?.agitation ?? .ilfordStandard
+    let closest = wf.temperatureProfiles.min(by: {
+      abs($0.temperatureC - nextTemp) < abs($1.temperatureC - nextTemp)
+    }) ?? wf.activeProfile
+
+    let scaledTime: String = {
+      if let closest,
+         let baseMins = DevTimeFormatter.parseMinutes(from: closest.devTime),
+         baseMins > 0,
+         !closest.devTime.contains("+") {
+        let scaled = baseMins * exp(-wf.thermalConstantK * (nextTemp - closest.temperatureC))
+        return DevTimeFormatter.formatMMSS(minutes: scaled, roundToFiveSeconds: true)
+      }
+      return wf.predictedTime(at: nextTemp)
+    }()
+
+    let clonedCustomSteps = closest?.customSteps?.map { step in
+      var s = step
+      s.id = UUID()
+      return s
+    }
 
     let created = FilmTemperatureProfile(
       id: UUID(),
       temperatureC: nextTemp,
-      ratedEI: nil,
-      devTime: predicted,
-      agitation: baseAgitation,
-      notes: "",
-      customSteps: nil
+      ratedEI: closest?.ratedEI,
+      devTime: scaledTime,
+      agitation: closest?.agitation ?? .ilfordStandard,
+      notes: closest?.notes ?? "",
+      customSteps: clonedCustomSteps
     )
     wf.temperatureProfiles.append(created)
     wf.temperatureProfiles.sort { $0.temperatureC < $1.temperatureC }
@@ -261,8 +337,14 @@ final class ProjectStore {
   func launchDarkroomTimer(with context: FilmWorkflowLaunchContext) {
     pendingTimerContext = context
   }
-
   // MARK: - Create / Open / Save / Close
+
+  private static func sanitizeFilenameComponent(_ raw: String) -> String {
+    raw
+      .replacingOccurrences(of: "/", with: "-")
+      .replacingOccurrences(of: ":", with: "-")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
 
   func beginNewProjectFlow() {
     guard confirmDiscardIfNeeded() else { return }
@@ -280,7 +362,7 @@ final class ProjectStore {
     let densityType = UTType(filenameExtension: "densityproj") ?? .densityProject
     panel.allowedContentTypes = [densityType]
     panel.allowsOtherFileTypes = false
-    let defaultSafeName = config.task.defaultProjectName.replacingOccurrences(of: " ", with: "-")
+    let defaultSafeName = Self.sanitizeFilenameComponent(config.task.defaultProjectName)
     panel.nameFieldStringValue = "\(defaultSafeName).densityproj"
     panel.title = "Save New Calibration Project"
 
@@ -294,12 +376,12 @@ final class ProjectStore {
     let chosenName = url.deletingPathExtension().lastPathComponent
     let remembered = UserDefaultsTemplate.load()
 
-    var initialDataset = DensityDataset(
+    var initialStrip = DensityDataset(
       id: UUID(),
-      title: "Test 01",
+      title: "Strip 01",
       isOverlayed: true,
       wedgeMode: remembered.wedgeMode,
-      metadata: RollMetadata(
+      metadata: FilmStripMetadata(
         rollNumber: "01",
         testDate: Calendar.current.startOfDay(for: Date.now),
         filmStock: remembered.filmStock,
@@ -313,17 +395,16 @@ final class ProjectStore {
       basePlusFog: remembered.basePlusFog,
       rawInputs: [:]
     )
-    initialDataset.exposureSettings.clampMeteredAperture(for: remembered.wedgeMode)
+    initialStrip.exposureSettings.clampMeteredAperture(for: remembered.wedgeMode)
 
     let created = DensityProject(
       id: UUID(),
       name: chosenName.isEmpty ? config.task.defaultProjectName : chosenName,
       calibrationTask: config.task,
       enlargerTarget: remembered.enlargerTarget,
-      ilfordGBarTarget: remembered.ilfordGBarTarget,
       referenceTempC: remembered.referenceTempC,
-      activeDatasetID: initialDataset.id,
-      datasets: [initialDataset]
+      activeDatasetID: initialStrip.id,
+      datasets: [initialStrip]
     )
 
     guard writeProject(created, to: url) else {
@@ -331,8 +412,9 @@ final class ProjectStore {
     }
 
     self.filmWorkflow = nil
+    self.filmStrip = nil
     self.project = created
-    UserDefaultsTemplate.save(from: created, activeDataset: initialDataset)
+    UserDefaultsTemplate.save(from: created, activeDataset: initialStrip)
     return true
   }
 
@@ -342,10 +424,9 @@ final class ProjectStore {
     let workflowType = UTType(filenameExtension: "filmworkflow") ?? .filmWorkflow
     panel.allowedContentTypes = [workflowType]
     panel.allowsOtherFileTypes = false
-    let safeName = "\(config.filmStock) - \(config.developer)"
-      .replacingOccurrences(of: "/", with: "-")
-      .replacingOccurrences(of: " ", with: "-")
-    panel.nameFieldStringValue = "\(safeName).filmworkflow"
+    let safeFilm = Self.sanitizeFilenameComponent(config.filmStock)
+    let safeDev = Self.sanitizeFilenameComponent(config.developer)
+    panel.nameFieldStringValue = "\(safeFilm) - \(safeDev).filmworkflow"
     panel.title = "Save New Film Workflow"
 
     guard panel.runModal() == .OK, var url = panel.url else { return false }
@@ -362,6 +443,7 @@ final class ProjectStore {
     guard writeFilmWorkflow(created, to: url) else { return false }
 
     self.project = nil
+    self.filmStrip = nil
     self.filmWorkflow = created
     UserDefaultsTemplate.save(fromWorkflow: created)
     return true
@@ -370,17 +452,17 @@ final class ProjectStore {
   @discardableResult
   func exportCalibrationToFilmWorkflow(
     analysis: CurveAnalysisResult,
-    overlayCurves: [PinnedCurveTest]
+    overlayCurves: [PinnedCurveTest],
+    templateSnapshot: ProcessTemplate
   ) -> Bool {
     guard let proj = project, let ds = activeDataset else { return false }
     let panel = NSSavePanel()
     let workflowType = UTType(filenameExtension: "filmworkflow") ?? .filmWorkflow
     panel.allowedContentTypes = [workflowType]
     panel.allowsOtherFileTypes = false
-    let safeName = "\(ds.metadata.filmStock) - \(ds.metadata.developer)"
-      .replacingOccurrences(of: "/", with: "-")
-      .replacingOccurrences(of: " ", with: "-")
-    panel.nameFieldStringValue = "\(safeName).filmworkflow"
+    let safeFilm = Self.sanitizeFilenameComponent(ds.metadata.filmStock)
+    let safeDev = Self.sanitizeFilenameComponent(ds.metadata.developer)
+    panel.nameFieldStringValue = "\(safeFilm) - \(safeDev).filmworkflow"
     panel.title = "Create Film Workflow from Calibration"
 
     guard panel.runModal() == .OK, var url = panel.url else { return false }
@@ -394,6 +476,7 @@ final class ProjectStore {
       activeDataset: ds,
       analysis: analysis,
       overlayCurves: overlayCurves,
+      templateSnapshot: templateSnapshot,
       name: chosenName.isEmpty ? "\(ds.metadata.filmStock) Workflow" : chosenName
     )
 
@@ -401,6 +484,7 @@ final class ProjectStore {
     guard confirmDiscardIfNeeded() else { return true }
 
     self.project = nil
+    self.filmStrip = nil
     self.filmWorkflow = workflowDoc
     self.fileURL = url
     self.hasUnsavedChanges = false
@@ -413,10 +497,11 @@ final class ProjectStore {
     let panel = NSOpenPanel()
     let densityType = UTType(filenameExtension: "densityproj") ?? .densityProject
     let workflowType = UTType(filenameExtension: "filmworkflow") ?? .filmWorkflow
-    panel.allowedContentTypes = [densityType, workflowType, .json]
+    let stripType = UTType(filenameExtension: "filmstrip") ?? .filmStrip
+    panel.allowedContentTypes = [densityType, workflowType, stripType, .json]
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = false
-    panel.title = "Open Calibration Project or Film Workflow"
+    panel.title = "Open Calibration Project, Film Workflow, or Film Strip"
 
     guard panel.runModal() == .OK, let url = panel.url else { return }
     loadDocument(from: url)
@@ -426,6 +511,7 @@ final class ProjectStore {
     guard confirmDiscardIfNeeded() else { return }
     loadDocument(from: url)
   }
+
   private func loadDocument(from url: URL) {
     let didStartAccessing = url.startAccessingSecurityScopedResource()
     defer {
@@ -433,23 +519,38 @@ final class ProjectStore {
     }
 
     do {
-      let data = try Data(contentsOf: url)
       let ext = url.pathExtension.lowercased()
-      if ext == "filmworkflow" {
-        let loadedWF = try JSONDecoder().decode(FilmWorkflowDocument.self, from: data)
+      if ext == "filmstrip" || ext == "csv" {
+        guard let imported = FilmStripCSVManager.importCSV(from: url) else {
+          presentError(title: "Could Not Open Film Strip", message: "The selected .filmstrip file could not be parsed.")
+          return
+        }
+        let stripDataset = makeDataset(from: imported)
         self.project = nil
-        self.filmWorkflow = loadedWF
-      } else if ext == "densityproj" {
-        let loadedProj = try JSONDecoder().decode(DensityProject.self, from: data)
         self.filmWorkflow = nil
-        self.project = loadedProj
-      } else if let loadedWF = try? JSONDecoder().decode(FilmWorkflowDocument.self, from: data) {
-        self.project = nil
-        self.filmWorkflow = loadedWF
+        self.filmStrip = stripDataset
       } else {
-        let loadedProj = try JSONDecoder().decode(DensityProject.self, from: data)
-        self.filmWorkflow = nil
-        self.project = loadedProj
+        let data = try Data(contentsOf: url)
+        if ext == "filmworkflow" {
+          let loadedWF = try JSONDecoder().decode(FilmWorkflowDocument.self, from: data)
+          self.project = nil
+          self.filmStrip = nil
+          self.filmWorkflow = loadedWF
+        } else if ext == "densityproj" {
+          let loadedProj = try JSONDecoder().decode(DensityProject.self, from: data)
+          self.filmWorkflow = nil
+          self.filmStrip = nil
+          self.project = loadedProj
+        } else if let loadedWF = try? JSONDecoder().decode(FilmWorkflowDocument.self, from: data) {
+          self.project = nil
+          self.filmStrip = nil
+          self.filmWorkflow = loadedWF
+        } else {
+          let loadedProj = try JSONDecoder().decode(DensityProject.self, from: data)
+          self.filmWorkflow = nil
+          self.filmStrip = nil
+          self.project = loadedProj
+        }
       }
 
       self.fileURL = url
@@ -460,7 +561,6 @@ final class ProjectStore {
       presentError(title: "Could Not Open File", message: error.localizedDescription)
     }
   }
-
   @discardableResult
   func saveDocument() -> Bool {
     if let proj = project {
@@ -475,6 +575,12 @@ final class ProjectStore {
       } else {
         return saveDocumentAs()
       }
+    } else if let strip = filmStrip {
+      if let url = fileURL {
+        return writeFilmStrip(strip, to: url)
+      } else {
+        return saveDocumentAs()
+      }
     }
     return false
   }
@@ -486,7 +592,8 @@ final class ProjectStore {
       let densityType = UTType(filenameExtension: "densityproj") ?? .densityProject
       panel.allowedContentTypes = [densityType]
       panel.allowsOtherFileTypes = false
-      let safeName = proj.name.isEmpty ? "Calibration-Project" : proj.name.replacingOccurrences(of: " ", with: "-")
+      let cleanedName = Self.sanitizeFilenameComponent(proj.name)
+      let safeName = cleanedName.isEmpty ? "Calibration Project" : cleanedName
       panel.nameFieldStringValue = "\(safeName).densityproj"
       panel.title = "Save Calibration Project"
 
@@ -500,7 +607,8 @@ final class ProjectStore {
       let workflowType = UTType(filenameExtension: "filmworkflow") ?? .filmWorkflow
       panel.allowedContentTypes = [workflowType]
       panel.allowsOtherFileTypes = false
-      let safeName = wf.name.isEmpty ? "Film-Workflow" : wf.name.replacingOccurrences(of: " ", with: "-")
+      let cleanedName = Self.sanitizeFilenameComponent(wf.name)
+      let safeName = cleanedName.isEmpty ? "Film Workflow" : cleanedName
       panel.nameFieldStringValue = "\(safeName).filmworkflow"
       panel.title = "Save Film Workflow"
 
@@ -509,6 +617,23 @@ final class ProjectStore {
         url = url.deletingPathExtension().appendingPathExtension("filmworkflow")
       }
       return writeFilmWorkflow(wf, to: url)
+    } else if let strip = filmStrip {
+      let panel = NSSavePanel()
+      let stripType = UTType(filenameExtension: "filmstrip") ?? .filmStrip
+      panel.allowedContentTypes = [stripType]
+      panel.allowsOtherFileTypes = false
+      let cleanedNo = Self.sanitizeFilenameComponent(strip.metadata.rollNumber)
+      let safeNo = cleanedNo.isEmpty ? "Strip" : "No\(cleanedNo)"
+      let cleanedStock = Self.sanitizeFilenameComponent(strip.metadata.filmStock)
+      let safeStock = cleanedStock.isEmpty ? "Film Strip" : cleanedStock
+      panel.nameFieldStringValue = "\(safeNo) - \(safeStock).filmstrip"
+      panel.title = "Save Film Strip"
+
+      guard panel.runModal() == .OK, var url = panel.url else { return false }
+      if url.pathExtension.lowercased() != "filmstrip" {
+        url = url.deletingPathExtension().appendingPathExtension("filmstrip")
+      }
+      return writeFilmStrip(strip, to: url)
     }
     return false
   }
@@ -517,14 +642,22 @@ final class ProjectStore {
     guard confirmDiscardIfNeeded() else { return }
     project = nil
     filmWorkflow = nil
+    filmStrip = nil
     fileURL = nil
     hasUnsavedChanges = false
     clearRecoverySnapshot()
   }
 
-  func importCSVAsDataset() {
-    guard filmWorkflow == nil else { return }
-    guard let imported = RollCSVManager.importCSV() else { return }
+  func importFilmStrip(from url: URL? = nil) {
+    guard filmWorkflow == nil && filmStrip == nil else { return }
+    let importedRecord: ImportedFilmStripRecord?
+    if let url {
+      importedRecord = FilmStripCSVManager.importCSV(from: url)
+    } else {
+      importedRecord = FilmStripCSVManager.importCSV()
+    }
+    guard let imported = importedRecord else { return }
+
     var proj = project ?? {
       let remembered = UserDefaultsTemplate.load()
       return DensityProject(
@@ -532,26 +665,35 @@ final class ProjectStore {
         name: "\(imported.filmStock) Calibration",
         calibrationTask: remembered.calibrationTask,
         enlargerTarget: remembered.enlargerTarget,
-        ilfordGBarTarget: remembered.ilfordGBarTarget,
         referenceTempC: remembered.referenceTempC,
         activeDatasetID: UUID(),
         datasets: []
       )
     }()
 
+    let newDS = makeDataset(from: imported)
+    proj.datasets.append(newDS)
+    proj.activeDatasetID = newDS.id
+    project = proj
+    markDirty()
+  }
+
+  private func makeDataset(from imported: ImportedFilmStripRecord) -> DensityDataset {
     let title = imported.rollNumber.isEmpty
       ? "\(imported.filmStock) (\(imported.devTime))"
       : "No. \(imported.rollNumber) — \(imported.filmStock) (\(imported.devTime))"
 
-    let newDS = DensityDataset(
+    return DensityDataset(
       id: UUID(),
       title: title,
       isOverlayed: true,
       wedgeMode: imported.mode,
-      metadata: RollMetadata(
+      metadata: FilmStripMetadata(
         rollNumber: imported.rollNumber,
         testDate: imported.testDate,
         filmStock: imported.filmStock,
+        filmBatchNumber: imported.filmBatchNumber,
+        filmExpiryDate: imported.filmExpiryDate,
         testedEI: imported.testedEI,
         developer: imported.developer,
         devTime: imported.devTime,
@@ -562,11 +704,6 @@ final class ProjectStore {
       basePlusFog: imported.basePlusFog,
       rawInputs: imported.rawInputs
     )
-
-    proj.datasets.append(newDS)
-    proj.activeDatasetID = newDS.id
-    project = proj
-    markDirty()
   }
 
   func confirmDiscardIfNeeded() -> Bool {
@@ -628,19 +765,53 @@ final class ProjectStore {
     }
   }
 
+  private func writeFilmStrip(_ strip: DensityDataset, to url: URL) -> Bool {
+    let analyzed = DensityAnalyzerEngine.analyze(
+      mode: strip.wedgeMode,
+      basePlusFogText: strip.basePlusFog,
+      rawInputs: strip.rawInputs,
+      testedEI: strip.metadata.testedEI
+    )
+    do {
+      try FilmStripCSVManager.writeCSV(
+        to: url,
+        mode: strip.wedgeMode,
+        metadata: strip.metadata,
+        basePlusFog: strip.basePlusFog,
+        rows: analyzed.rows,
+        analysis: analyzed.result
+      )
+      self.fileURL = url
+      self.hasUnsavedChanges = false
+      clearRecoverySnapshot()
+      NSDocumentController.shared.noteNewRecentDocumentURL(url)
+      return true
+    } catch {
+      presentError(title: "Could Not Save Film Strip", message: error.localizedDescription)
+      return false
+    }
+  }
+
   private func writeRecoverySnapshot() {
     if let proj = project, let data = try? JSONEncoder().encode(proj) {
       try? data.write(to: Self.recoveryProjectURL, options: .atomic)
       try? FileManager.default.removeItem(at: Self.recoveryWorkflowURL)
+      try? FileManager.default.removeItem(at: Self.recoveryFilmStripURL)
     } else if let wf = filmWorkflow, let data = try? JSONEncoder().encode(wf) {
       try? data.write(to: Self.recoveryWorkflowURL, options: .atomic)
       try? FileManager.default.removeItem(at: Self.recoveryProjectURL)
+      try? FileManager.default.removeItem(at: Self.recoveryFilmStripURL)
+    } else if let strip = filmStrip, let data = try? JSONEncoder().encode(strip) {
+      try? data.write(to: Self.recoveryFilmStripURL, options: .atomic)
+      try? FileManager.default.removeItem(at: Self.recoveryProjectURL)
+      try? FileManager.default.removeItem(at: Self.recoveryWorkflowURL)
     }
   }
 
   private func clearRecoverySnapshot() {
     try? FileManager.default.removeItem(at: Self.recoveryProjectURL)
     try? FileManager.default.removeItem(at: Self.recoveryWorkflowURL)
+    try? FileManager.default.removeItem(at: Self.recoveryFilmStripURL)
   }
 
   private func presentError(title: String, message: String) {
@@ -650,19 +821,4 @@ final class ProjectStore {
     alert.alertStyle = .critical
     alert.runModal()
   }
-
-  #if DEBUG
-  func createSampleProject(for task: CalibrationTask) {
-    filmWorkflow = nil
-    project = SampleProjectFixtures.makeSampleProject(for: task)
-    fileURL = nil
-    hasUnsavedChanges = false
-    clearRecoverySnapshot()
-  }
-
-  func loadSampleProjectForCurrentTask() {
-    let task = project?.calibrationTask ?? .kodakContrastIndex
-    createSampleProject(for: task)
-  }
-  #endif
 }

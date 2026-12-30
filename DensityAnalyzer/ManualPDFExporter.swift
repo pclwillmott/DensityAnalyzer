@@ -25,220 +25,375 @@
 //
 // Revision History:
 //
-//   24/12/2026  Paul Willmott - ManualPDFExporter.swift created
-//   27/12/2026  Paul Willmott - Documented Project Launcher, Create Project
-//                               Assistant, Develop Negative mode, Graph Paper
-//                               toggle, Fixer Catalog & 7-Segment Assistant
+//   27/12/2026  Paul Willmott - ManualPDFExporter.swift created to export the
+//                               multi-page User Manual as a US Letter PDF
+//   30/12/2026  Paul Willmott - Standardized Darkroom Timer, Film Strip,
+//                               Process Template & Datasheet Starting Time
+//                               terminology across all manual pages
 // -----------------------------------------------------------------------------
 
-import Foundation
+import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum ManualPDFExporter {
   @MainActor
-  static func openManualInPreview() {
-    let tempDir = FileManager.default.temporaryDirectory
-    let pdfURL = tempDir.appendingPathComponent("Film-Density-EI-Analyzer-User-Manual.pdf")
+  static func exportManualPDF() {
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.pdf]
+    panel.nameFieldStringValue = "Film Density & EI Analyzer User Manual.pdf"
+    panel.title = "Export User Manual PDF"
 
-    let pdfData = renderManualPDFData()
-    do {
-      try pdfData.write(to: pdfURL, options: .atomic)
-    } catch {
-      let alert = NSAlert()
-      alert.messageText = "Could Not Generate User Manual"
-      alert.informativeText = error.localizedDescription
-      alert.alertStyle = .critical
-      alert.runModal()
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+
+    let pageSize = CGSize(width: 612, height: 792)
+    let pages: [AnyView] = [
+      AnyView(ManualPDFPage1()),
+      AnyView(ManualPDFPage2()),
+      AnyView(ManualPDFPage3()),
+      AnyView(ManualPDFPage4()),
+      AnyView(ManualPDFPage5()),
+      AnyView(ManualPDFPage6())
+    ]
+
+    var mediaBox = CGRect(origin: .zero, size: pageSize)
+    guard let consumer = CGDataConsumer(url: url as CFURL),
+          let pdfContext = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
       return
     }
 
-    if let previewURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") {
-      let config = NSWorkspace.OpenConfiguration()
-      NSWorkspace.shared.open([pdfURL], withApplicationAt: previewURL, configuration: config)
-    } else {
-      NSWorkspace.shared.open(pdfURL)
-    }
-  }
+    for (index, pageView) in pages.enumerated() {
+      let framedPage = ManualPageShell(pageNumber: index + 1, totalPages: pages.count) {
+        pageView
+      }
+      .frame(width: pageSize.width, height: pageSize.height)
 
-  static func renderManualPDFData() -> Data {
-    var pageRect = CGRect(x: 0, y: 0, width: 612, height: 792) // US Letter
-    let data = NSMutableData()
+      let renderer = ImageRenderer(content: framedPage)
+      renderer.scale = 2.0
 
-    guard let consumer = CGDataConsumer(data: data as CFMutableData),
-          let context = CGContext(consumer: consumer, mediaBox: &pageRect, nil) else {
-      return Data()
-    }
-
-    let margin: CGFloat = 50
-    let contentWidth = pageRect.width - (margin * 2)
-    let topMargin: CGFloat = 52
-    let bottomLimit: CGFloat = pageRect.height - 54
-
-    var pageNumber = 1
-    var y = topMargin
-
-    func beginPage() {
-      context.beginPDFPage(nil)
-      context.saveGState()
-      context.translateBy(x: 0, y: pageRect.height)
-      context.scaleBy(x: 1.0, y: -1.0)
-
-      let nsContext = NSGraphicsContext(cgContext: context, flipped: true)
-      NSGraphicsContext.saveGraphicsState()
-      NSGraphicsContext.current = nsContext
-
-      NSColor.white.setFill()
-      pageRect.fill()
-      y = topMargin
-    }
-
-    func endPage() {
-      let footerAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 8.5),
-        .foregroundColor: NSColor.gray
-      ]
-      let footer = "Film Density & EI Analyzer — User Manual   •   Page \(pageNumber)"
-      let footerSize = footer.size(withAttributes: footerAttrs)
-      footer.draw(at: CGPoint(x: (pageRect.width - footerSize.width) / 2, y: pageRect.height - 34), withAttributes: footerAttrs)
-
-      NSGraphicsContext.restoreGraphicsState()
-      context.restoreGState()
-      context.endPDFPage()
-      pageNumber += 1
-    }
-
-    func ensureSpace(_ needed: CGFloat) {
-      if y + needed > bottomLimit {
-        endPage()
-        beginPage()
+      renderer.render { _, renderCallback in
+        pdfContext.beginPDFPage(nil)
+        renderCallback(pdfContext)
+        pdfContext.endPDFPage()
       }
     }
 
-    func drawSectionHeading(_ text: String) {
-      ensureSpace(34)
-      y += 10
-      let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.boldSystemFont(ofSize: 13),
-        .foregroundColor: NSColor.systemBlue
-      ]
-      text.draw(at: CGPoint(x: margin, y: y), withAttributes: attrs)
-      y += 19
-
-      context.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.3).cgColor)
-      context.setLineWidth(0.75)
-      context.move(to: CGPoint(x: margin, y: y))
-      context.addLine(to: CGPoint(x: pageRect.width - margin, y: y))
-      context.strokePath()
-      y += 8
-    }
-
-    func drawSubHeading(_ text: String) {
-      ensureSpace(22)
-      y += 4
-      let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.boldSystemFont(ofSize: 10.5),
-        .foregroundColor: NSColor.black
-      ]
-      text.draw(at: CGPoint(x: margin, y: y), withAttributes: attrs)
-      y += 16
-    }
-
-    func drawParagraph(_ text: String, indent: CGFloat = 0) {
-      let style = NSMutableParagraphStyle()
-      style.lineSpacing = 2.5
-      let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 9.5),
-        .foregroundColor: NSColor.darkGray,
-        .paragraphStyle: style
-      ]
-      let boxWidth = contentWidth - indent
-      let bounding = (text as NSString).boundingRect(
-        with: CGSize(width: boxWidth, height: .greatestFiniteMagnitude),
-        options: [.usesLineFragmentOrigin, .usesFontLeading],
-        attributes: attrs
-      )
-      ensureSpace(ceil(bounding.height) + 8)
-      (text as NSString).draw(
-        with: CGRect(x: margin + indent, y: y, width: boxWidth, height: ceil(bounding.height) + 2),
-        options: [.usesLineFragmentOrigin, .usesFontLeading],
-        attributes: attrs,
-        context: nil
-      )
-      y += ceil(bounding.height) + 7
-    }
-
-    func drawBullet(_ title: String, _ body: String) {
-      let combined = "•  \(title): \(body)"
-      drawParagraph(combined, indent: 10)
-    }
-
-    // PAGE 1 HEADER BANNER
-    beginPage()
-
-    let mainTitleAttrs: [NSAttributedString.Key: Any] = [
-      .font: NSFont.boldSystemFont(ofSize: 20),
-      .foregroundColor: NSColor.black
-    ]
-    "Film Density & EI Analyzer".draw(at: CGPoint(x: margin, y: y), withAttributes: mainTitleAttrs)
-    y += 26
-
-    let subTitleAttrs: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-      .foregroundColor: NSColor.secondaryLabelColor
-    ]
-    "Black-and-White Sensitometry, Step-Wedge Exposure, Zone System Calibration & Darkroom Timer Guide".draw(
-      at: CGPoint(x: margin, y: y),
-      withAttributes: subTitleAttrs
-    )
-    y += 22
-
-    // 1. PROJECT LAUNCHER & CREATE PROJECT ASSISTANT
-    drawSectionHeading("1. Project Launcher & Create Project Assistant (.densityproj)")
-    drawParagraph("On startup, Film Density & EI Analyzer opens the Project Launcher (unless recovering an unsaved session), letting you click New Project… (⌘N), Open Existing Project… (⌘O), or reopen a recent .densityproj file. The entire interface locks to a neutral Light Mode canvas so visual density evaluation matches physical graph paper.")
-    drawBullet("Create Project Assistant", "Selecting New Project… opens the Create Project Assistant where you choose one of five dedicated Project Types before creating the project: Develop Regular Negative, Kodak Contrast Index (C.I.) Time, Ilford Average Gradient (Ḡ) Time, Temperature Decay Constant (k), or Official ISO 6:1993 Film Speed.")
-    drawBullet("Develop Regular Negative Mode", "When you create a Develop Regular Negative project, the workspace streamlines to a clean two-panel layout (Rolls Sidebar + Roll Parameters) without sensitometric step-wedge tabs or graph paper, ready for darkroom timing.")
-    drawBullet("Toggleable Graph Paper (⌥⌘G)", "In sensitometric projects, click the Graph Paper button in the toolbar (or View → Show Graph Paper, ⌥⌘G) to hide the graph paper whenever you plot manually on physical paper.")
-    drawBullet("Saving & CSV Interchange", "Save projects via File → Save Project (⌘S) or Save Project As… (⇧⌘S). Import or export sensitometric datasets as .csv files via File → Import CSV Dataset… (⇧⌘I).")
-
-    // 2. CAMERA LENS LIBRARY
-    drawSectionHeading("2. Configuring Your Camera Lens Library")
-    drawParagraph("Configure your camera lenses in Film Density & EI Analyzer → Settings… (⌘,). Each lens profile persists across all projects.")
-    drawBullet("Aperture Range & Half-Stop Detents", "Set each lens's Widest and Narrowest Aperture (f/1.4 through f/64) and enable Half-Stop Click Detents for mechanical lenses that support 1/2 EV clicks on 21-Step wedges.")
-    // 3. WORKSPACE & RECOMMENDED DEVELOPMENT TIME
-    drawSectionHeading("3. Roll Parameters, Exposure & Density Data")
-    drawBullet("Recommended Development Time", "Beneath Development Time on the Parameters tab, a read-only reference field computes the 20°C baseline time from Ilford and Kodak datasheets, scales it using developer-specific Arrhenius constants (k = 0.081 for HC-110, 0.0862 for Ilford/general, 0.0916 for Stock D-76/ID-11, and 0.0940 for Dilute D-76/ID-11 1+1), and flags datasheet contradictions, short tank times (< 5:00), and baths < 18°C or > 24°C.")
-    drawBullet("Camera Exposure & Reciprocity", "Generate frame-by-frame 11-Step or 21-Step camera settings with automatic reciprocity failure compensation on slow shutter steps (≥ 1s), and print a darkroom Step-Wedge Cheat Sheet (⌃⌘P).")
-    drawBullet("Dataset Data", "Enter Base + Fog (D-min) in the first row and press Return to advance down through each step; Net Density and the H&D curve update live.")
-
-    // 4. DARKROOM DEVELOPMENT ASSISTANT & WORKFLOW SETUP
-    drawSectionHeading("4. Darkroom Development Assistant (⇧⌘D) & Workflows (⌥⌘D)")
-    drawParagraph("The Tools menu provides a two-part darkroom timing system synchronized with your active dataset's Film Stock, Developer, Development Time, Temperature, and Agitation Protocol.")
-    drawBullet("Development Workflow Assistant (⌥⌘D)", "Create and save reusable processing sequences across 12 standard and archival B&W stages: Pre-Soak, Developer Bath A/B, Acid Stop Bath vs. Water Rinse/Flush, Single-Bath vs. Two-Bath Archival Fixer (with roll counter and bath rotation), Interim Rinse, Hypo Clearing Agent, Hardener, Archival Toner, Final Wash, and Wetting Agent.")
-    drawBullet("Commercial & Cookbook Fixer Catalog", "Select from 16 commercial and Film Developing Cookbook fixers (Ilford Rapid/Hypam, Kodak Rapid/T-Max/F-5, TF-4, TF-5, TF-2, TF-3, F-24, F-6, Plain Hypo). Fixing and wash times automatically adapt to Cubic-Grain vs. Tabular-Grain (T-Max / Delta) films.")
-    drawBullet("Modified Ilford 3-Stage Wash", "Performs three sequential inversion cycles (5, 10, and 20 inversions), each followed by a mandatory 5-minute diffusion stand (15:00 total) before dumping and refilling.")
-    drawBullet("7-Segment Darkroom Countdown & Spacebar Gate (⇧⌘D)", "Displays remaining step time on a large vector 7-segment clock with spoken voice announcements and chimes. At the start of every chemical bath, the timer pauses and waits for you to pour in the chemical and press Spacebar to start the clock.")
-    // 5. RECIPROCITY CHEAT SHEET & CALIBRATION SOLVERS
-    drawSectionHeading("5. Reciprocity Cheat Sheet (⇧⌘R) & Sensitometric Solvers")
-    drawBullet("Tools → Reciprocity Cheat Sheet… (⇧⌘R)", "Displays and prints a camera-bag compensation table from 1/2s through 10m (600s) using Harman Technology Dec 2023 power-law exponents (Tc = Tm^p) and Kodak datasheet curves (F-4016, F-4017, F-10, H-1-5222), plus a custom p-factor override.")
-    drawBullet("Four Sensitometric Calibration Solvers", "Depending on your project type, Diagnostics solves Kodak SE-1 Contrast Index (and Time/C.I. fit), Ilford Average Gradient Ḡ (1.50 log E span and Time/Ḡ fit), Arrhenius Temperature Decay Constant k (and Q₁₀ factor), or Official ISO 6:1993 Film Speed (m/n points, Annex A ΔD = 0.80 interpolation, and Table 1 speed rounding).")
-
-    // 6. APPENDIX: GUIDE TO THE A–E BOTTOM SCALES
-    drawSectionHeading("6. Reference: Understanding the A–E Bottom log E Scales")
-    drawParagraph("Standard Kodak Curve Plotting Graph Paper includes five horizontal reference scales (A through E) directly beneath the 0.0 to 3.0 log E axis:")
-    drawBullet("Scale A (Steps 21 to 1 — 0.15 log E / step)", "Matches a 21-step transmission step tablet (1/2 stop per step across 3.00 log E).")
-    drawBullet("Scale B (Steps 11 to 1 — 0.30 log E / step)", "Matches an 11-step transmission step tablet or full-stop Zone System camera test (Zones 0 through X).")
-    drawBullet("Scale C (Steps 19 to A — 0.10 log E / step)", "Matches the Kodak Projection Print Scale circular pie-wedge test calculator (1/3-stop steps).")
-    drawBullet("Scale D (Steps 10 to 1 — 0.20 log E / step)", "Matches a 10-step wedge spaced at 0.20 log E (2/3-stop) per step from 1.20 to 3.00 log E.")
-    drawBullet("Scale E (Steps 8 to 1 — 0.30 log E / step)", "Matches an 8-step wedge spaced at 0.30 log E per step from 0.90 to 3.00 log E.")
-
-    // 7. APPENDIX: DARKROOM CALIBRATION BEST PRACTICES
-    drawSectionHeading("7. Darkroom Calibration Best Practices & Curve Shapes")
-    drawBullet("Eliminate Flare & Reciprocity", "Fill the frame with an evenly lit 18% grey card focused at infinity with a lens hood, and constrain test shutter speeds (e.g., 1/4s to 1/250s) to avoid reciprocity-induced contrast shifts.")
-    drawBullet("Repeatable Processing", "Keep MQ developer temperature within ±0.2°C between 18°C and 24°C (below 15°C hydroquinone becomes nearly inactive) and follow identical agitation cadences across all test strips.")
-    drawBullet("N-System Contraction & Expansion", "For high-contrast scenes (> 7 stops), reduce development time ~15–20% (N-1); for flat overcast scenes (≤ 5 stops), extend development time ~20–25% (N+1).")
-
-    endPage()
-    context.closePDF()
-    return data as Data
+    pdfContext.closePDF()
   }
 }
+
+private struct ManualPageShell<Content: View>: View {
+  let pageNumber: Int
+  let totalPages: Int
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        Text("FILM DENSITY & EI ANALYZER — USER MANUAL")
+          .font(.system(size: 8.5, weight: .bold))
+          .foregroundColor(.black.opacity(0.65))
+        Spacer()
+        Text("ISO 6 / KODAK C.I. / ILFORD Ḡ")
+          .font(.system(size: 8.5, weight: .semibold))
+          .foregroundColor(.black.opacity(0.65))
+      }
+      .padding(.bottom, 6)
+
+      Rectangle()
+        .fill(Color.black.opacity(0.25))
+        .frame(height: 0.75)
+        .padding(.bottom, 14)
+
+      content()
+
+      Spacer(minLength: 0)
+
+      Rectangle()
+        .fill(Color.black.opacity(0.2))
+        .frame(height: 0.5)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+
+      HStack {
+        Text("Copyright © 2026 Paul C. L. Willmott")
+          .font(.system(size: 8))
+          .foregroundColor(.black.opacity(0.55))
+        Spacer()
+        Text("Page \(pageNumber) of \(totalPages)")
+          .font(.system(size: 8, weight: .semibold))
+          .foregroundColor(.black.opacity(0.65))
+      }
+    }
+    .padding(.horizontal, 44)
+    .padding(.vertical, 36)
+    .background(Color.white)
+    .foregroundColor(.black)
+  }
+}
+
+private struct PDFSectionHeading: View {
+  let number: String
+  let title: String
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text(number)
+        .font(.system(size: 11, weight: .bold))
+        .foregroundColor(.white)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color(red: 0.14, green: 0.34, blue: 0.58))
+        .cornerRadius(3)
+      Text(title)
+        .font(.system(size: 13.5, weight: .bold))
+        .foregroundColor(.black)
+    }
+    .padding(.top, 6)
+    .padding(.bottom, 3)
+  }
+}
+
+private struct PDFSubHeading: View {
+  let title: String
+
+  var body: some View {
+    Text(title)
+      .font(.system(size: 10.5, weight: .bold))
+      .foregroundColor(Color(red: 0.14, green: 0.34, blue: 0.58))
+      .padding(.top, 4)
+  }
+}
+
+private struct PDFBodyText: View {
+  let text: String
+
+  var body: some View {
+    Text(text)
+      .font(.system(size: 9.2))
+      .lineSpacing(2)
+      .foregroundColor(.black.opacity(0.88))
+  }
+}
+
+private struct PDFBulletRow: View {
+  let lead: String
+  let detail: String
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 5) {
+      Text("•")
+        .font(.system(size: 9.5, weight: .bold))
+        .foregroundColor(Color(red: 0.14, green: 0.34, blue: 0.58))
+      Text("\(Text(lead).bold()) \(detail)")
+        .font(.system(size: 9))
+        .lineSpacing(1.8)
+        .foregroundColor(.black.opacity(0.88))
+    }
+    .padding(.leading, 4)
+  }
+}
+
+private struct ManualPDFPage1: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Film Density & EI Analyzer")
+          .font(.system(size: 22, weight: .bold))
+          .foregroundColor(Color(red: 0.14, green: 0.34, blue: 0.58))
+        Text("Complete Reference Guide for Black-and-White Film Sensitometry, Zone System Calibration & Darkroom Timer Control")
+          .font(.system(size: 10.5, weight: .medium))
+          .foregroundColor(.black.opacity(0.75))
+      }
+      .padding(.bottom, 4)
+
+      PDFSectionHeading(number: "1", title: "Overview & Calibration Workflows")
+      PDFBodyText(text: "Film Density & EI Analyzer plots Hurter & Driffield (H&D) characteristic curves, computes Kodak Contrast Index (C.I.), Ilford Average Gradient (Ḡ), and ISO 6 / ISO 2240 Effective Exposure Index (EI), and links your calibrated film workflows directly to a voice-guided Darkroom Timer.")
+
+      PDFSubHeading(title: "Three Dedicated Calibration Goals")
+      PDFBulletRow(lead: "1. Calibrate Development Time (Target C.I. / Ḡ):", detail: "Shoot 2–3 test film strips of the same film/developer/temperature at different development times (e.g., −25%, datasheet baseline, +25%). Overlay them on the H&D graph and let the regression solver interpolate the exact time to hit Diffusion (C.I. 0.56 / Ḡ 0.62) or Condenser (C.I. 0.45 / Ḡ 0.55) contrast.")
+      PDFBulletRow(lead: "2. Calibrate Effective Film Speed (ISO EI):", detail: "Once contrast is calibrated, inspect the ISO 6 speed point (0.10 net density above Base + Fog) to verify shadow speed and determine your true working EI.")
+      PDFBulletRow(lead: "3. Temperature Compensation (Arrhenius k):", detail: "Test strips processed at two or more bath temperatures allow the solver to compute your developer's thermal rate constant k and Q₁₀ factor so you can scale times accurately at any darkroom temperature.")
+
+      PDFSectionHeading(number: "2", title: "Step 1 — Exposing Your In-Camera Step Wedge")
+      PDFBodyText(text: "Use Tools → Create Step Wedge… (⇧⌘K) to generate a camera-specific shutter and aperture exposure sequence before shooting your test strip:")
+      PDFBulletRow(lead: "Target Setup:", detail: "Photograph a featureless, evenly lit surface (an overcast sky, an illuminated white wall, or a light table) with the lens focused at infinity and the camera rated at the film's box ISO.")
+      PDFBulletRow(lead: "11-Step vs. 21-Step Modes:", detail: "11-Step (1 stop / 0.30 log E per frame, Zone 0 through Zone X) covers 10 full stops in 11 frames. 21-Step (1/2 stop / 0.15 log E per frame) doubles curve resolution across the toe and straight line.")
+      PDFBulletRow(lead: "Lens & Shutter Clamping:", detail: "Configure your lenses in Settings → Camera Lenses (⌘,). The exposure generator automatically respects your widest/narrowest aperture stops and shutter limits so every frame receives an accurate exposure.")
+      PDFBulletRow(lead: "Base + Fog Frame:", detail: "Always leave at least one unexposed frame (lens cap on, or leader end) to measure Base + Fog (Dmin).")
+    }
+  }
+}
+
+private struct ManualPDFPage2: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      PDFSectionHeading(number: "3", title: "Step 2 — Entering Densitometer Readings")
+      PDFBodyText(text: "After processing and drying your test strip, measure the transmission density of the unexposed Base + Fog frame and each step frame using a transmission densitometer:")
+      PDFBulletRow(lead: "Parameters Tab:", detail: "Enter the Film Strip Label, Step Wedge mode (11- or 21-Step), Roll/Strip ID, Film Stock, Batch/Expiry, Tested EI, Developer & Dilution, Development Time, Solution Temperature, and Agitation Protocol.")
+      PDFBulletRow(lead: "Datasheet Starting Time:", detail: "Click Use Starting Time next to the manufacturer datasheet baseline to populate a temperature-compensated starting development time automatically.")
+      PDFBulletRow(lead: "Data Tab:", detail: "Type Base + Fog (B+F) in the top row, then enter each step's Raw Density. Press Return after each number to advance automatically to the next step.")
+      PDFBulletRow(lead: "Automatic Net Density:", detail: "Net Density (Dnet = Draw − B+F) and Relative log Exposure (log E, anchored at 0.00 for Zone X) update immediately with every keystroke.")
+
+      PDFSectionHeading(number: "4", title: "Step 3 — Reading Sensitometric Metrics")
+      PDFBulletRow(lead: "Base + Fog (B+F):", detail: "Combined optical density of the film support and unexposed emulsion fog. Typical values are 0.08–0.14 for 35mm/120 roll film and 0.05–0.09 for sheet film.")
+      PDFBulletRow(lead: "Kodak Contrast Index (C.I.):", detail: "Slope of the chord connecting two points on the H&D curve separated by a 2.00 log E arc span, starting 0.20 log E above the Base + Fog speed point. Target ~0.56 for diffusion enlargers and ~0.45 for condenser enlargers.")
+      PDFBulletRow(lead: "Ilford Average Gradient (Ḡ):", detail: "Slope of the chord from (log H₀, B+F + 0.10) to (log H₀ + 1.50, D). Target ~0.62 for diffusion enlargers and ~0.55 for condenser enlargers.")
+      PDFBulletRow(lead: "ISO 6 Speed & Effective EI:", detail: "Finds Point m at D = B+F + 0.10 and checks Point n (1.30 log E higher) for ΔD ≈ 0.80. Effective EI is calculated from Hm via EI = 0.8 / Hm and rounded to standard 1/3-stop ISO increments.")
+
+      PDFSectionHeading(number: "5", title: "Multi-Strip Overlays & Regression Solver")
+      PDFBodyText(text: "Add multiple film strips inside a single .densityproj project using the + button at the bottom of the Project Sidebar (or ⌘T):")
+      PDFBulletRow(lead: "Overlay Checkmarks:", detail: "Click the circle icon beside any film strip in the sidebar to plot its curve alongside the active red curve in distinct color-coded overlays.")
+      PDFBulletRow(lead: "Live Calibration Banner:", detail: "The top banner on the right panel automatically solves C.I. vs. log(Time) linear regression or Arrhenius ln(Time) vs. Temperature regression across all overlayed strips.")
+    }
+  }
+}
+
+private struct ManualPDFPage3: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      PDFSectionHeading(number: "6", title: "Film Workflows & Darkroom Timer")
+      PDFBodyText(text: "Once you have calibrated a film and developer combination, export it to a reusable .filmworkflow document (File → Export Film Workflow…, ⌥⌘E) or create one directly via File → New Film Workflow… (⇧⌘N):")
+      PDFBulletRow(lead: "Multi-Temperature Profiles:", detail: "Store calibrated development times, EI overrides, agitation protocols, and custom step sequences for multiple bath temperatures (15°C to 28°C) inside a single .filmworkflow file.")
+      PDFBulletRow(lead: "Capacity & Working Volume:", detail: "Specify the Number of Films and Stock Developer Volume (mL) to verify stock capacity per roll and total working solution volume.")
+      PDFBulletRow(lead: "Emulsion-Aware Fix & Wash:", detail: "Tabular-grain emulsions (Kodak T-Max, Ilford Delta, Fujifilm Acros II, Fomapan 200) automatically extend fixing and washing durations to clear sensitizing dyes and silver iodide complexes.")
+      PDFBulletRow(lead: "Darkroom Timer (⇧⌘D):", detail: "Click Start Darkroom Timer… from any Film Workflow to open the 7-segment countdown clock with Spacebar step gates, British English voice announcements, and agitation chimes.")
+
+      PDFSectionHeading(number: "7", title: "Projects, File Formats & Keyboard Shortcuts")
+      PDFBulletRow(lead: ".densityproj (Calibration Project):", detail: "Saves your calibration goal, enlarger target, reference temperature, and all film strips in a single document.")
+      PDFBulletRow(lead: ".filmworkflow (Film Workflow):", detail: "Saves a calibrated film/developer recipe with temperature profiles and darkroom timer steps.")
+      PDFBulletRow(lead: ".filmstrip (Film Strip Data):", detail: "Portable CSV-compatible strip file containing film metadata, raw/net step densities, and sensitometric metrics. Open directly to inspect/edit or drag into any project sidebar.")
+      PDFBulletRow(lead: "Settings (⌘,):", detail: "Customize reusable Process Templates (fixer chemistry, two-bath fixing, agitation cadences, pour-out warnings) and your Camera Lens Library.")
+
+      PDFSubHeading(title: "Essential Keyboard Shortcuts")
+      VStack(alignment: .leading, spacing: 3) {
+        PDFBulletRow(lead: "⌘N  /  ⇧⌘N  /  ⌘T:", detail: "New Calibration Project / New Film Workflow / New Film Strip in Project")
+        PDFBulletRow(lead: "⌘O  /  ⌘S  /  ⇧⌘S:", detail: "Open / Save / Save As (plus File → Open Recent)")
+        PDFBulletRow(lead: "⌘I  /  ⌘E  /  ⌥⌘E:", detail: "Import Film Strip / Export Film Strip / Export Film Workflow")
+        PDFBulletRow(lead: "⌘P  /  ⇧⌘B  /  ⌥⌘G:", detail: "Export H&D Curve PDF / Export Blank Graph Paper PDF / Toggle Graph Paper")
+        PDFBulletRow(lead: "⇧⌘K  /  ⇧⌘D  /  Spacebar:", detail: "Create Step Wedge / Open Darkroom Timer / Start or Pause Timer Step")
+      }
+    }
+  }
+}
+
+private struct ManualPDFPage4: View {
+  private let tableAWidths: [CGFloat] = [148, 62, 56, 258]
+  private let tableBWidths: [CGFloat] = [56, 56, 54, 62, 86, 210]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      PDFSectionHeading(number: "8", title: "Sensitometric Reference Tables")
+
+      PDFSubHeading(title: "Table A — Enlarger Contrast Targets (Kodak C.I. & Ilford Ḡ)")
+      PDFTableView(
+        headers: ["Enlarger Light Source", "Kodak C.I.", "Ilford Ḡ", "Typical Paper Grade & Application"],
+        widths: tableAWidths,
+        rows: [
+          ["Diffusion / Cold Light / LED", "0.56", "0.62", "Prints cleanly on Grade 2 / VC Filter 2; smooth highlight separation"],
+          ["Condenser (Point / Opal Bulb)", "0.45", "0.55", "Compensates for Callier scatter effect; prevents blocked highlights"],
+          ["Platinum / Palladium / Alt Process", "0.80–1.10", "0.85–1.15", "Long density range (DR 1.60–2.10) required for UV contact printing"]
+        ]
+      )
+
+      PDFSubHeading(title: "Table B — 11-Step & 21-Step Wedge Exposure & Zone Mapping")
+      PDFTableView(
+        headers: ["11-Step", "21-Step", "Zone", "Rel. log E", "Stops vs. Zone V", "Tonal Placement"],
+        widths: tableBWidths,
+        rows: [
+          ["Step 1", "Step 1", "Zone 0", "-3.00", "-5 stops", "Pure black; film base + fog threshold"],
+          ["Step 2", "Step 3", "Zone I", "-2.70", "-4 stops", "Effective threshold; first step above B+F"],
+          ["Step 3", "Step 5", "Zone II", "-2.40", "-3 stops", "Deepest textured shadow; ISO speed region"],
+          ["Step 4", "Step 7", "Zone III", "-2.10", "-2 stops", "Dark foliage, dark fabric with full texture"],
+          ["Step 5", "Step 9", "Zone IV", "-1.80", "-1 stop", "Open shadow, dark stone, shadow foliage"],
+          ["Step 6", "Step 11", "Zone V", "-1.50", "0 (Metered)", "18% middle gray card; clear north sky"],
+          ["Step 7", "Step 13", "Zone VI", "-1.20", "+1 stop", "Average Caucasian skin; sunlit stone"],
+          ["Step 8", "Step 15", "Zone VII", "-0.90", "+2 stops", "Bright concrete, light skin, pale sand"],
+          ["Step 9", "Step 17", "Zone VIII", "-0.60", "+3 stops", "Textured snow, sunlit white wall"],
+          ["Step 10", "Step 19", "Zone IX", "-0.30", "+4 stops", "Glaring white without delicate texture"],
+          ["Step 11", "Step 21", "Zone X", "0.00", "+5 stops", "Pure specular highlight / shoulder limit"]
+        ]
+      )
+    }
+  }
+}
+
+private struct ManualPDFPage5: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      PDFSectionHeading(number: "9", title: "Troubleshooting & Practical Darkroom Tips")
+
+      PDFSubHeading(title: "Diagnosing H&D Curve Anomalies")
+      PDFBulletRow(lead: "Contrast Index Too High (C.I. > 0.62):", detail: "Over-development, developer temperature higher than assumed, or overly vigorous agitation. Reduce development time by 15–20% or switch to a gentler agitation cadence.")
+      PDFBulletRow(lead: "Contrast Index Too Low (C.I. < 0.48):", detail: "Under-development, exhausted stock developer, or insufficient stock volume per roll (ensure at least 100 mL stock for Kodak Xtol/D-76 or 10 mL concentrate for Rodinal/HC-110).")
+      PDFBulletRow(lead: "Effective EI Lower Than Box ISO:", detail: "Normal for many traditional emulsions in standard developers (e.g., Tri-X 400 often calibrates at EI 200–250; FP4 Plus 125 at EI 80–100). Rate your meter at the calibrated EI for full Zone III shadow detail.")
+      PDFBulletRow(lead: "Elevated Base + Fog (B+F > 0.22):", detail: "Expired film, heat/radiation fogging, light leak during loading, or exhausted/contaminated fixer.")
+
+      PDFSubHeading(title: "Emulsion-Specific Darkroom Notes")
+      PDFBulletRow(lead: "Tabular-Grain Films (T-Max, Delta, Acros II):", detail: "Require longer fixing times (typically 4–5 minutes in fresh rapid fixer) and thorough washing to clear magenta sensitizing dyes.")
+      PDFBulletRow(lead: "Pyro & Catechol Staining Developers (PMK, Pyrocat-HD):", detail: "Use a plain water rinse stop bath instead of an acid stop bath, and pair with an alkaline fixer (e.g., TF-4 or TF-5) to preserve proportional image stain.")
+      PDFBulletRow(lead: "Ilford & Kentmere Films:", detail: "Harman Technology recommends omitting a water pre-soak so incorporated surfactants wet the emulsion evenly.")
+    }
+  }
+}
+
+private struct ManualPDFPage6: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      PDFSectionHeading(number: "10", title: "Standards & Sensitometric Formulas")
+
+      PDFSubHeading(title: "Mathematical Definitions Used by Film Density & EI Analyzer")
+      PDFBulletRow(lead: "Net Optical Density:", detail: "D_net = D_raw − D_(Base+Fog), where D = log₁₀(I_incident / I_transmitted).")
+      PDFBulletRow(lead: "ISO 6 Speed Equation:", detail: "S = 0.8 / H_m, where H_m (in lux-seconds) is the exposure required to achieve D_net = 0.10 when developed such that Point n (1.30 log E greater than H_m) reaches D_net = 0.90 (ΔD = 0.80).")
+      PDFBulletRow(lead: "Arrhenius Temperature Compensation:", detail: "t₂ = t₁ × exp(−k × (T₂ − T₁)), where k is the developer's thermal rate constant (°C⁻¹) and Q₁₀ = exp(10k) is the 10°C reaction rate multiplier.")
+      PDFBulletRow(lead: "Contrast Regression Model:", detail: "C.I.(t) = a + b × ln(t), solved via ordinary least squares across all overlayed film strips at a constant bath temperature.")
+
+      PDFSubHeading(title: "Reference Literature & Standards")
+      PDFBulletRow(lead: "ISO 6:1993:", detail: "Photography — Black-and-white pictorial still camera negative film/process systems — Determination of ISO speed.")
+      PDFBulletRow(lead: "Phil Davis:", detail: "Beyond the Zone System (4th Edition) — Sensitometric testing, Contrast Index, and exposure scale matching.")
+      PDFBulletRow(lead: "Kodak Publication J-1 / F-4017:", detail: "Kodak Professional Black-and-White Films & Contrast Index measurement procedures.")
+      PDFBulletRow(lead: "Ilford Photo Technical Data:", detail: "Average Gradient (Ḡ) specification and Modified Ilford Archival Wash sequence.")
+    }
+  }
+}
+
+private struct PDFTableView: View {
+  let headers: [String]
+  let widths: [CGFloat]
+  let rows: [[String]]
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 0) {
+        ForEach(Array(headers.enumerated()), id: \.offset) { idx, title in
+          Text(title)
+            .font(.system(size: 8, weight: .bold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 4)
+            .frame(width: widths[idx], alignment: .leading)
+        }
+      }
+      .background(Color(red: 0.14, green: 0.34, blue: 0.58))
+
+      ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
+        HStack(spacing: 0) {
+          ForEach(Array(row.enumerated()), id: \.offset) { cIdx, cell in
+            Text(cell)
+              .font(.system(size: 8))
+              .foregroundColor(.black.opacity(0.9))
+              .padding(.horizontal, 5)
+              .padding(.vertical, 3.5)
+              .frame(width: widths[cIdx], alignment: .leading)
+          }
+        }
+        .background(rIdx % 2 == 0 ? Color.white : Color.black.opacity(0.04))
+      }
+    }
+    .overlay(
+      Rectangle()
+        .stroke(Color.black.opacity(0.3), lineWidth: 0.6)
+    )
+  }
+}
+

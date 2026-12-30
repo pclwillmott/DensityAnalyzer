@@ -32,6 +32,8 @@
 //                               built-in & custom workflow step builders
 //   28/12/2026  Paul Willmott - Removed "(Fresh)" from two-bath fixer Bath 2
 //                               title & removed two-bath roll counter methods
+//   30/12/2026  Paul Willmott - Renamed DevelopmentWorkflowStore to
+//                               ProcessTemplateStore to match UI terminology
 // -----------------------------------------------------------------------------
 
 import Foundation
@@ -39,10 +41,12 @@ import SwiftUI
 
 @MainActor
 @Observable
-final class DevelopmentWorkflowStore {
-  var workflows: [DevelopmentWorkflow] = [] {
+final class ProcessTemplateStore {
+  var templates: [ProcessTemplate] = [] {
     didSet { save() }
   }
+
+  private static let seededKey = "com.densityanalyzer.hasSeededWorkflowTemplates.v1"
 
   private static var storageURL: URL {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -53,36 +57,43 @@ final class DevelopmentWorkflowStore {
 
   init() {
     if let data = try? Data(contentsOf: Self.storageURL),
-       let decoded = try? JSONDecoder().decode([DevelopmentWorkflow].self, from: data),
+       let decoded = try? JSONDecoder().decode([ProcessTemplate].self, from: data),
        !decoded.isEmpty {
-      self.workflows = decoded
+      self.templates = decoded
+    } else if !UserDefaults.standard.bool(forKey: Self.seededKey) {
+      self.templates = Self.defaultTemplates
+      UserDefaults.standard.set(true, forKey: Self.seededKey)
+      save()
     } else {
-      self.workflows = Self.defaultTemplates
+      self.templates = Self.defaultTemplates
       save()
     }
   }
 
-  func recommendedWorkflow(for dataset: DensityDataset?) -> DevelopmentWorkflow {
-    let devLower = (dataset?.metadata.developer ?? "").lowercased()
+  func recommendedTemplate(for dataset: DensityDataset?) -> ProcessTemplate {
+    recommendedTemplate(forDeveloper: dataset?.metadata.developer ?? "")
+  }
+
+  func recommendedTemplate(forDeveloper developerName: String) -> ProcessTemplate {
+    let devLower = developerName.lowercased()
     if devLower.contains("diafine"),
-       let twoBathDev = workflows.first(where: { $0.steps.contains(where: { $0.category == .developerBathB }) }) {
+       let twoBathDev = templates.first(where: { $0.steps.contains(where: { $0.category == .developerBathB }) }) {
       return twoBathDev
     }
     if devLower.contains("pmk") || devLower.contains("pyro"),
-       let pyroFlow = workflows.first(where: { $0.steps.contains(where: { $0.category == .waterRinseStop }) }) {
+       let pyroFlow = templates.first(where: { $0.steps.contains(where: { $0.category == .waterRinseStop }) }) {
       return pyroFlow
     }
-    return workflows.first ?? Self.defaultTemplates[0]
+    return templates.first ?? Self.defaultTemplates[0]
   }
 
-  func addWorkflow() -> DevelopmentWorkflow {
+  func addTemplate() -> ProcessTemplate {
     let fixer = FixerCatalog.preset(for: "ilford_rapid")
     let defaultPourOut = 10
-    let created = DevelopmentWorkflow(
+    let created = ProcessTemplate(
       id: UUID(),
-      name: "Custom Workflow \(workflows.count + 1)",
+      name: "Custom Process Template \(templates.count + 1)",
       notes: "",
-      isBuiltIn: false,
       fixerPresetID: fixer.id,
       isTwoBathFixing: false,
       syncDeveloperFromActiveDataset: true,
@@ -97,36 +108,45 @@ final class DevelopmentWorkflowStore {
         pourOutWarningSeconds: defaultPourOut
       )
     )
-    workflows.append(created)
+    templates.append(created)
     return created
   }
 
-  func duplicateWorkflow(_ workflow: DevelopmentWorkflow) -> DevelopmentWorkflow {
-    var copy = workflow
+  func duplicateTemplate(_ template: ProcessTemplate) -> ProcessTemplate {
+    var copy = template
     copy.id = UUID()
-    copy.name = "\(workflow.name) Copy"
-    copy.isBuiltIn = false
-    copy.steps = workflow.steps.map { step in
+    copy.name = "\(template.name) Copy"
+    copy.steps = template.steps.map { step in
       var s = step
       s.id = UUID()
       return s
     }
-    workflows.append(copy)
+    templates.append(copy)
     return copy
   }
 
-  func deleteWorkflow(_ id: UUID) {
-    guard workflows.count > 1 else { return }
-    workflows.removeAll { $0.id == id }
+  func deleteTemplate(_ id: UUID) {
+    guard templates.count > 1 else { return }
+    templates.removeAll { $0.id == id }
   }
 
   func resetToDefaults() {
-    workflows = Self.defaultTemplates
+    templates = Self.defaultTemplates
+    UserDefaults.standard.set(true, forKey: Self.seededKey)
   }
 
   private func save() {
-    guard let data = try? JSONEncoder().encode(workflows) else { return }
+    guard let data = try? JSONEncoder().encode(templates) else { return }
     try? data.write(to: Self.storageURL, options: .atomic)
+  }
+  static func fixerCadence(for fixer: FixerPreset) -> StepAgitationCadence {
+    if fixer.chemistryClass.isAlkalineOrNeutral {
+      return .alkalineFixerGentle
+    }
+    if fixer.name.lowercased().contains("kodak") {
+      return .kodakFixerHCA
+    }
+    return .ilfordStandard
   }
 
   static func modifiedIlfordWashSteps(pourOutWarningSeconds: Int = 10) -> [WorkflowStep] {
@@ -173,6 +193,7 @@ final class DevelopmentWorkflowStore {
     pourOutWarningSeconds: Int = 10
   ) -> [WorkflowStep] {
     var list: [WorkflowStep] = []
+    let chosenFixerCadence = fixerCadence(for: fixer)
 
     if includePreSoak {
       list.append(WorkflowStep(
@@ -205,7 +226,7 @@ final class DevelopmentWorkflowStore {
         customTitle: "Water Rinse Stop (3 Changes)",
         durationSeconds: 90,
         tabularGrainDurationSeconds: nil,
-        cadence: .continuous,
+        cadence: .waterRinseFillDump,
         pourOutWarningSeconds: pourOutWarningSeconds,
         note: WorkflowStepCategory.waterRinseStop.defaultNote
       ))
@@ -229,7 +250,7 @@ final class DevelopmentWorkflowStore {
         customTitle: "\(fixer.name) — Bath 1",
         durationSeconds: fixer.cubicTwoBathSecondsPerBath,
         tabularGrainDurationSeconds: fixer.tabularTwoBathSecondsPerBath,
-        cadence: .ilfordStandard,
+        cadence: chosenFixerCadence,
         pourOutWarningSeconds: pourOutWarningSeconds,
         note: "First fixing bath removes ~95% of silver complexes."
       ))
@@ -239,7 +260,7 @@ final class DevelopmentWorkflowStore {
         customTitle: "\(fixer.name) — Bath 2",
         durationSeconds: fixer.cubicTwoBathSecondsPerBath,
         tabularGrainDurationSeconds: fixer.tabularTwoBathSecondsPerBath,
-        cadence: .ilfordStandard,
+        cadence: chosenFixerCadence,
         pourOutWarningSeconds: pourOutWarningSeconds,
         note: "Second fresh archival fixing bath."
       ))
@@ -250,12 +271,11 @@ final class DevelopmentWorkflowStore {
         customTitle: fixer.name,
         durationSeconds: fixer.cubicSingleBathSeconds,
         tabularGrainDurationSeconds: fixer.tabularSingleBathSeconds,
-        cadence: .ilfordStandard,
+        cadence: chosenFixerCadence,
         pourOutWarningSeconds: pourOutWarningSeconds,
         note: fixer.notes
       ))
     }
-
     if includeHypoClear && !fixer.chemistryClass.isAlkalineOrNeutral {
       list.append(WorkflowStep(
         id: UUID(),
@@ -273,7 +293,7 @@ final class DevelopmentWorkflowStore {
         customTitle: "Hypo Clearing Agent",
         durationSeconds: 120,
         tabularGrainDurationSeconds: nil,
-        cadence: .gentleEveryMinute,
+        cadence: .kodakFixerHCA,
         pourOutWarningSeconds: pourOutWarningSeconds,
         note: WorkflowStepCategory.hypoClear.defaultNote
       ))
@@ -310,15 +330,14 @@ final class DevelopmentWorkflowStore {
     return list
   }
 
-  static let defaultTemplates: [DevelopmentWorkflow] = {
+  static let defaultTemplates: [ProcessTemplate] = {
     let ilfordRapid = FixerCatalog.preset(for: "ilford_rapid")
     let tf4 = FixerCatalog.preset(for: "tf4_alkaline_rapid")
 
-    let standardIlford = DevelopmentWorkflow(
+    let standardIlford = ProcessTemplate(
       id: UUID(uuidString: "AAAAAAAA-1111-1111-1111-111111111111")!,
       name: "Standard B&W Tank (Acid Stop & Modified Ilford Wash)",
       notes: "Non-hardening rapid fixer + 3 discrete 5-minute Modified Ilford inversion & stand wash stages.",
-      isBuiltIn: true,
       fixerPresetID: ilfordRapid.id,
       isTwoBathFixing: false,
       syncDeveloperFromActiveDataset: true,
@@ -334,11 +353,10 @@ final class DevelopmentWorkflowStore {
       )
     )
 
-    let archivalTwoBath = DevelopmentWorkflow(
+    let archivalTwoBath = ProcessTemplate(
       id: UUID(uuidString: "BBBBBBBB-2222-2222-2222-222222222222")!,
       name: "Archival B&W (Two-Bath Fixer + Hypo Clear)",
       notes: "Two-bath rapid fixing for maximum permanence and fixer economy, followed by Hypo Clearing Agent and running wash.",
-      isBuiltIn: true,
       fixerPresetID: ilfordRapid.id,
       isTwoBathFixing: true,
       syncDeveloperFromActiveDataset: true,
@@ -353,12 +371,10 @@ final class DevelopmentWorkflowStore {
         pourOutWarningSeconds: 10
       )
     )
-
-    let pyroStaining = DevelopmentWorkflow(
+    let pyroStaining = ProcessTemplate(
       id: UUID(uuidString: "CCCCCCCC-3333-3333-3333-333333333333")!,
       name: "Staining / Pyro Process (Water Rinse + Alkaline TF-4)",
       notes: "Pre-soak, water rinse stop (no acid to preserve stain), and alkaline TF-4 rapid fixer.",
-      isBuiltIn: true,
       fixerPresetID: tf4.id,
       isTwoBathFixing: false,
       syncDeveloperFromActiveDataset: true,
@@ -402,11 +418,10 @@ final class DevelopmentWorkflowStore {
       )
     }
 
-    let diafineTwoBath = DevelopmentWorkflow(
+    let diafineTwoBath = ProcessTemplate(
       id: UUID(uuidString: "DDDDDDDD-4444-4444-4444-444444444444")!,
       name: "Two-Bath Developer (Diafine Bath A + Bath B)",
       notes: "3:00 Bath A + 3:00 Bath B compensating two-bath workflow (18°C–29°C).",
-      isBuiltIn: true,
       fixerPresetID: ilfordRapid.id,
       isTwoBathFixing: false,
       syncDeveloperFromActiveDataset: false,

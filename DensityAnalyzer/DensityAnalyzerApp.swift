@@ -26,36 +26,40 @@
 // Revision History:
 //
 //   24/12/2026  Paul Willmott - DensityAnalyzerApp.swift created
-//   27/12/2026  Paul Willmott - Wired Create Project Assistant, Graph Paper
-//                               toggle, Development Assistant & Workflow
-//                               Assistant in Tools menu & Light Mode lock
-//   28/12/2026  Paul Willmott - Moved Step Wedge generator & print action to
-//                               standalone Tools -> Create Step Wedge window
-//   28/12/2026  Paul Willmott - Added New Film Workflow… (⇧⌘N), unified
-//                               .densityproj & .filmworkflow File menu & URL
-//                               handling, and Export Plotted Curve PDF… (⇧⌘E)
-//   28/12/2026  Paul Willmott - Wired File -> New Film Workflow… (⇧⌘N) to
-//                               store.beginNewFilmWorkflowFlow()
+//   27/12/2026  Paul Willmott - Added Project New/Open/Save/Close commands,
+//                               Darkroom Development Assistant window, Graph
+//                               Paper toggle & 2-space indentation
+//   28/12/2026  Paul Willmott - Added New Film Workflow…, Export Film Workflow…,
+//                               Start Darkroom Timer…, and Tools -> Create Step
+//                               Wedge… window
+//   30/12/2026  Paul Willmott - Added Settings scene (Process Templates & Camera
+//                               Lenses), File -> Open Recent submenu & Finder
+//                               file-open delegate wiring
+//   30/12/2026  Paul Willmott - Standardized Darkroom Timer, Film Strip &
+//                               ProcessTemplateStore naming and wired
+//                               pendingSettingsLensID & ManualPDFExporter
 // -----------------------------------------------------------------------------
 
 import SwiftUI
 import AppKit
 
-final class AppTerminationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-  var onShouldTerminate: (() -> Bool)?
-
-  func applicationDidFinishLaunching(_ notification: Notification) {
-    NSApp.appearance = NSAppearance(named: .aqua)
-  }
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  weak var store: ProjectStore?
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let shouldTerminate = onShouldTerminate else { return .terminateNow }
-    return shouldTerminate() ? .terminateNow : .terminateCancel
+    guard let store else { return .terminateNow }
+    return store.confirmDiscardIfNeeded() ? .terminateNow : .terminateCancel
   }
 
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
-    guard let shouldTerminate = onShouldTerminate else { return true }
-    return shouldTerminate()
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    return false
+  }
+
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard let firstURL = urls.first else { return }
+    Task { @MainActor in
+      store?.openDocument(from: firstURL)
+    }
   }
 }
 
@@ -64,12 +68,13 @@ struct AnalyzerDocumentState {
   let basePlusFog: String
   let rows: [ZoneDensityRow]
   let analysis: CurveAnalysisResult
-  let metadata: RollMetadata
+  let metadata: FilmStripMetadata
   let pinnedCurves: [PinnedCurveTest]
   let onImportCSV: () -> Void
+  let onExportFilmWorkflow: () -> Void
 }
 
-struct AnalyzerStateKey: FocusedValueKey {
+private struct AnalyzerStateKey: FocusedValueKey {
   typealias Value = AnalyzerDocumentState
 }
 
@@ -82,162 +87,172 @@ extension FocusedValues {
 
 @main
 struct DensityAnalyzerApp: App {
-  @NSApplicationDelegateAdaptor(AppTerminationDelegate.self) private var appDelegate
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   @State private var store = ProjectStore()
   @State private var lensStore = LensLibraryStore()
-  @State private var workflowStore = DevelopmentWorkflowStore()
+  @State private var workflowStore = ProcessTemplateStore()
   @State private var showGraphPaper: Bool = true
-  @FocusedValue(\.analyzerState) private var activeState
+  @State private var recentURLs: [URL] = NSDocumentController.shared.recentDocumentURLs
+
+  @FocusedValue(\.analyzerState) private var analyzerState
   @Environment(\.openWindow) private var openWindow
+  @Environment(\.openSettings) private var openSettings
 
   var body: some Scene {
-    Window("Film Density & EI Analyzer", id: "main") {
-      ContentView(store: store, lensStore: lensStore, showGraphPaper: $showGraphPaper)
-        .navigationTitle(windowTitle)
-        .onAppear {
-          NSApp.appearance = NSAppearance(named: .aqua)
-          appDelegate.onShouldTerminate = {
-            store.confirmDiscardIfNeeded()
-          }
-          if let mainWindow = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) ?? NSApp.mainWindow {
-            mainWindow.delegate = appDelegate
-          }
-        }
-        .onOpenURL { url in
-          let ext = url.pathExtension.lowercased()
-          if ext == "densityproj" || ext == "filmworkflow" {
-            store.openDocument(from: url)
-          }
-        }
-    }
-    .defaultSize(width: 1360, height: 740)
-    .commands {
-      CommandGroup(replacing: .appInfo) {
-        Button("About Film Density & EI Analyzer") {
-          openWindow(id: "about")
+    WindowGroup(id: "main-workspace") {
+      ContentView(
+        store: store,
+        lensStore: lensStore,
+        workflowStore: workflowStore,
+        showGraphPaper: $showGraphPaper
+      )
+      .navigationTitle(windowTitle)
+      .onAppear {
+        appDelegate.store = store
+        recentURLs = NSDocumentController.shared.recentDocumentURLs
+        if lensStore.pendingSettingsLensID != nil {
+          openSettings()
         }
       }
-
+      .onChange(of: lensStore.pendingSettingsLensID) {
+        if lensStore.pendingSettingsLensID != nil {
+          openSettings()
+        }
+      }
+      .onChange(of: store.fileURL) {
+        recentURLs = NSDocumentController.shared.recentDocumentURLs
+      }
+      .onOpenURL { url in
+        store.openDocument(from: url)
+        recentURLs = NSDocumentController.shared.recentDocumentURLs
+      }
+    }
+    .defaultSize(width: 1380, height: 840)
+    .commands {
       CommandGroup(replacing: .newItem) {
         Button("New Calibration Project…") {
           store.beginNewProjectFlow()
         }
-        .keyboardShortcut("n", modifiers: .command)
+        .keyboardShortcut("n", modifiers: [.command])
 
         Button("New Film Workflow…") {
           store.beginNewFilmWorkflowFlow()
         }
         .keyboardShortcut("n", modifiers: [.command, .shift])
 
-        Button("Open…") {
-          store.openDocument()
+        Button("New Film Strip in Project") {
+          store.addNewFilmStrip()
         }
-        .keyboardShortcut("o", modifiers: .command)
+        .keyboardShortcut("t", modifiers: [.command])
+        .disabled(store.project == nil)
 
         Divider()
 
-        if store.filmWorkflow != nil {
-          Button("New Temperature Profile") {
-            store.addTemperatureProfile()
+        Button("Open…") {
+          store.openDocument()
+          recentURLs = NSDocumentController.shared.recentDocumentURLs
+        }
+        .keyboardShortcut("o", modifiers: [.command])
+
+        Menu("Open Recent") {
+          if recentURLs.isEmpty {
+            Text("No Recent Files")
+              .disabled(true)
+          } else {
+            ForEach(recentURLs, id: \.self) { url in
+              Button(url.lastPathComponent) {
+                store.openDocument(from: url)
+                recentURLs = NSDocumentController.shared.recentDocumentURLs
+              }
+            }
+
+            Divider()
+
+            Button("Clear Menu") {
+              NSDocumentController.shared.clearRecentDocuments(nil)
+              recentURLs = []
+            }
           }
-          .keyboardShortcut("t", modifiers: .command)
-        } else {
-          Button("New Dataset in Project") {
-            store.addNewDataset()
-          }
-          .keyboardShortcut("t", modifiers: .command)
-          .disabled(store.project == nil)
         }
       }
 
       CommandGroup(replacing: .saveItem) {
-        Button("Close") {
-          store.closeDocument()
-        }
-        .keyboardShortcut("w", modifiers: [.command, .shift])
-        .disabled(!store.hasOpenDocument)
-
-        Divider()
-
         Button("Save") {
-          store.saveDocument()
+          _ = store.saveDocument()
+          recentURLs = NSDocumentController.shared.recentDocumentURLs
         }
-        .keyboardShortcut("s", modifiers: .command)
+        .keyboardShortcut("s", modifiers: [.command])
         .disabled(!store.hasOpenDocument)
 
         Button("Save As…") {
-          store.saveDocumentAs()
+          _ = store.saveDocumentAs()
+          recentURLs = NSDocumentController.shared.recentDocumentURLs
         }
         .keyboardShortcut("s", modifiers: [.command, .shift])
         .disabled(!store.hasOpenDocument)
 
+        Button("Close Document") {
+          store.closeDocument()
+        }
+        .keyboardShortcut("w", modifiers: [.command])
+        .disabled(!store.hasOpenDocument)
+
         Divider()
 
-        Button("Import CSV Dataset…") {
-          store.importCSVAsDataset()
+        Button("Export Film Workflow…") {
+          analyzerState?.onExportFilmWorkflow()
         }
-        .keyboardShortcut("i", modifiers: [.command, .shift])
-        .disabled(store.filmWorkflow != nil)
-
-        Button("Export Active Dataset CSV…") {
-          if let state = activeState {
-            RollCSVManager.exportCSV(
-              mode: state.mode,
-              metadata: state.metadata,
-              basePlusFog: state.basePlusFog,
-              rows: state.rows,
-              analysis: state.analysis
-            )
-          }
-        }
-        .disabled(activeState == nil)
-
-        Button("Export Plotted Curve PDF…") {
-          if let state = activeState {
-            ReportPDFExporter.exportGraphPaperPDF(
-              rows: state.rows,
-              analysis: state.analysis,
-              metadata: state.metadata,
-              pinnedCurves: state.pinnedCurves,
-              blankOnly: false
-            )
-          }
-        }
-        .keyboardShortcut("e", modifiers: [.command, .shift])
-        .disabled(activeState == nil)
+        .keyboardShortcut("e", modifiers: [.command, .option])
+        .disabled(store.project == nil || analyzerState == nil)
       }
-      CommandGroup(replacing: .printItem) {
-        Button("Print Plotted Sheet…") {
-          if let state = activeState {
-            ReportPDFExporter.printGraphPaper(
-              rows: state.rows,
-              analysis: state.analysis,
-              metadata: state.metadata,
-              pinnedCurves: state.pinnedCurves,
-              blankOnly: false
-            )
-          }
-        }
-        .keyboardShortcut("p", modifiers: .command)
-        .disabled(activeState == nil)
 
-        Button("Print Blank Graph Paper…") {
-          if let state = activeState {
-            ReportPDFExporter.printGraphPaper(
-              rows: state.rows,
-              analysis: state.analysis,
-              metadata: state.metadata,
-              pinnedCurves: [],
-              blankOnly: true
-            )
+      CommandGroup(replacing: .importExport) {
+        Button("Import Film Strip…") {
+          if let state = analyzerState {
+            state.onImportCSV()
+          } else {
+            store.importFilmStrip()
           }
         }
-        .keyboardShortcut("p", modifiers: [.command, .option])
-        .disabled(activeState == nil)
+        .keyboardShortcut("i", modifiers: [.command])
+        .disabled(store.filmWorkflow != nil || store.filmStrip != nil)
+
+        Button("Export Film Strip…") {
+          guard let state = analyzerState else { return }
+          FilmStripCSVManager.exportCSV(
+            mode: state.mode,
+            metadata: state.metadata,
+            basePlusFog: state.basePlusFog,
+            rows: state.rows,
+            analysis: state.analysis
+          )
+        }
+        .keyboardShortcut("e", modifiers: [.command])
+        .disabled(analyzerState == nil)
+
+        Divider()
+
+        Button("Export H&D Curve PDF…") {
+          guard let state = analyzerState else { return }
+          ReportPDFExporter.exportReportPDF(
+            rows: state.rows,
+            analysis: state.analysis,
+            metadata: state.metadata,
+            pinnedCurves: state.pinnedCurves,
+            calibrationTask: store.project?.calibrationTask ?? .developmentTime
+          )
+        }
+        .keyboardShortcut("p", modifiers: [.command])
+        .disabled(analyzerState == nil)
+
+        Button("Export Blank Graph Paper PDF…") {
+          ReportPDFExporter.exportBlankPaperPDF()
+        }
+        .keyboardShortcut("b", modifiers: [.command, .shift])
       }
 
       CommandGroup(after: .toolbar) {
-        Toggle("Show Graph Paper", isOn: $showGraphPaper)
+        Toggle("Show H&D Graph Paper", isOn: $showGraphPaper)
           .keyboardShortcut("g", modifiers: [.command, .option])
           .disabled(store.project == nil)
       }
@@ -246,83 +261,45 @@ struct DensityAnalyzerApp: App {
         Button("Create Step Wedge…") {
           openWindow(id: "create-step-wedge")
         }
-        .keyboardShortcut("w", modifiers: [.command, .option])
+        .keyboardShortcut("k", modifiers: [.command, .shift])
 
         Divider()
 
-        Button("Development Assistant…") {
-          openWindow(id: "dev-assistant")
+        Button("Open Darkroom Timer…") {
+          openWindow(id: "darkroom-timer")
         }
         .keyboardShortcut("d", modifiers: [.command, .shift])
-
-        Button("Development Workflow Templates…") {
-          openWindow(id: "workflow-editor")
-        }
-        .keyboardShortcut("d", modifiers: [.command, .option])
-
-        Divider()
-
-        Button("Reciprocity Cheat Sheet…") {
-          openWindow(id: "reciprocity")
-        }
-        .keyboardShortcut("r", modifiers: [.command, .shift])
-      }
-
-      CommandGroup(after: .windowList) {
-        Button("Show Main Window") {
-          openWindow(id: "main")
-        }
-        .keyboardShortcut("0", modifiers: .command)
       }
 
       CommandGroup(replacing: .help) {
-        Button("Film Density & EI Analyzer Help") {
-          ManualPDFExporter.openManualInPreview()
+        Button("Export User Manual PDF…") {
+          ManualPDFExporter.exportManualPDF()
         }
-        .keyboardShortcut("?", modifiers: .command)
+        .keyboardShortcut("?", modifiers: [.command])
       }
     }
 
     Settings {
-      LensManagerView(lensStore: lensStore)
+      SettingsView(workflowStore: workflowStore, lensStore: lensStore)
     }
 
     Window("Create Step Wedge", id: "create-step-wedge") {
       CreateStepWedgeView(lensStore: lensStore)
     }
-    .windowResizability(.contentSize)
+    .defaultSize(width: 920, height: 640)
 
-    Window("Darkroom Development Assistant", id: "dev-assistant") {
-      DevelopmentAssistantView(workflowStore: workflowStore, projectStore: store)
+    Window("Darkroom Timer", id: "darkroom-timer") {
+      DarkroomTimerView(workflowStore: workflowStore, projectStore: store)
     }
-    .windowResizability(.contentSize)
-
-    Window("Development Workflow Templates", id: "workflow-editor") {
-      DevelopmentWorkflowEditorView(workflowStore: workflowStore, projectStore: store)
-    }
-    .windowResizability(.contentSize)
-
-    Window("Reciprocity Failure Cheat Sheet", id: "reciprocity") {
-      ReciprocityCheatSheetView(
-        initialFilmStock: store.filmWorkflow?.filmStock
-          ?? store.activeDataset?.metadata.filmStock
-          ?? "Ilford FP4 Plus 125"
-      )
-    }
-    .windowResizability(.contentSize)
-
-    Window("About Film Density & EI Analyzer", id: "about") {
-      AboutView()
-    }
-    .windowStyle(.hiddenTitleBar)
-    .windowResizability(.contentSize)
+    .defaultSize(width: 920, height: 580)
   }
 
   private var windowTitle: String {
-    guard let title = store.activeDocumentTitle else {
+    guard let docTitle = store.activeDocumentTitle else {
       return "Film Density & EI Analyzer"
     }
-    let editedSuffix = store.hasUnsavedChanges ? " — Edited" : ""
-    return "\(title)\(editedSuffix)"
+    let edited = store.hasUnsavedChanges ? " — Edited" : ""
+    return "\(docTitle)\(edited)"
   }
 }
+

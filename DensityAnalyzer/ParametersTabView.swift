@@ -25,15 +25,15 @@
 //
 // Revision History:
 //
-//   27/12/2026  Paul Willmott - ParametersTabView.swift created with adaptive
-//                               task controls & 2-space indentation
-//   27/12/2026  Paul Willmott - Added Recommended Development Time, streamlined
-//                               Develop Negative mode & Development Assistant button
-//   28/12/2026  Paul Willmott - Restricted Darkroom Timer section to
-//                               developNegative project type only
-//   28/12/2026  Paul Willmott - Added one-click Apply button next to
-//                               Recommended Development Time & removed
-//                               developNegative branching
+//   26/12/2026  Paul Willmott - ParametersTabView.swift created
+//   27/12/2026  Paul Willmott - Moved Enlarger Target to sidebar & added
+//                               Development Time Recommendation row
+//   28/12/2026  Paul Willmott - Removed Camera & Lens Exposure section (now in
+//                               standalone Tools -> Create Step Wedge window)
+//   30/12/2026  Paul Willmott - Added Film Batch Number & Film Expiry Date
+//                               fields and renamed Apply -> Use Starting Time
+//   30/12/2026  Paul Willmott - Standardized Film Strip & Wedge and Strip Label
+//                               terminology
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -52,43 +52,40 @@ struct ParametersTabView: View {
       temperatureC: dataset.metadata.temperatureC,
       testedEI: dataset.metadata.testedEI
     )
-    let canApplyRecommendation = DevTimeFormatter.parseMinutes(from: recommendation.formattedTime) != nil
-      && !recommendation.formattedTime.contains("+")
-      && dataset.metadata.devTime != recommendation.formattedTime
 
     Form {
-      Section("Dataset & Wedge") {
-        TextField("Dataset Label", text: Binding(
+      Section("Film Strip & Wedge") {
+        TextField("Strip Label", text: Binding(
           get: { dataset.title },
           set: { val in store.updateActiveDataset { $0.title = val } }
-        ))
+        ), prompt: Text("e.g., Strip 01 (9:30 @ 20°C)"))
 
-        TextField("Roll / Strip No.", text: Binding(
+        Picker("Step Wedge", selection: Binding(
+          get: { dataset.wedgeMode },
+          set: { newMode in
+            store.updateActiveDataset { ds in
+              ds.wedgeMode = newMode
+              ds.exposureSettings.clampMeteredAperture(for: newMode)
+            }
+          }
+        )) {
+          ForEach(WedgeStepMode.allCases) { mode in
+            Text(mode.rawValue).tag(mode)
+          }
+        }
+
+        TextField("Roll / Strip ID", text: Binding(
           get: { dataset.metadata.rollNumber },
           set: { val in store.updateActiveDataset { $0.metadata.rollNumber = val } }
-        ))
+        ), prompt: Text("e.g., 01"))
 
         DatePicker("Test Date", selection: Binding(
           get: { dataset.metadata.testDate },
           set: { val in store.updateActiveDataset { $0.metadata.testDate = val } }
-        ), displayedComponents: .date)
-
-        Picker("Step Wedge", selection: Binding(
-          get: { dataset.wedgeMode },
-          set: { val in
-            store.updateActiveDataset {
-              $0.wedgeMode = val
-              $0.exposureSettings.clampMeteredAperture(for: val)
-            }
-          }
-        )) {
-          ForEach(WedgeStepMode.allCases) { m in
-            Text(m.rawValue).tag(m)
-          }
-        }
+        ), displayedComponents: [.date])
       }
 
-      Section("Film & Exposure") {
+      Section("Film Stock & Speed") {
         LabeledContent("Film Stock") {
           FilmStockComboBox(selection: Binding(
             get: { dataset.metadata.filmStock },
@@ -99,19 +96,29 @@ struct ParametersTabView: View {
           .frame(minWidth: 220, maxWidth: .infinity)
         }
 
-        TextField(
-          project.calibrationTask == .isoFilmSpeed ? "Metered Reference EI" : "Tested EI",
-          value: Binding(
-            get: { dataset.metadata.testedEI },
-            set: { val in store.updateActiveDataset { $0.metadata.testedEI = val } }
-          ),
-          format: .number
-        )
-        .monospacedDigit()
-      }
+        TextField("Film Batch Number", text: Binding(
+          get: { dataset.metadata.filmBatchNumber },
+          set: { val in store.updateActiveDataset { $0.metadata.filmBatchNumber = val } }
+        ), prompt: Text("Optional (e.g., 42B109)"))
 
-      Section(developmentSectionTitle) {
-        LabeledContent("Developer") {
+        TextField("Film Expiry Date", text: Binding(
+          get: { dataset.metadata.filmExpiryDate },
+          set: { val in store.updateActiveDataset { $0.metadata.filmExpiryDate = val } }
+        ), prompt: Text("Optional (e.g., 2028-06)"))
+
+        LabeledContent("Tested EI (ISO)") {
+          TextField("EI", value: Binding(
+            get: { dataset.metadata.testedEI },
+            set: { val in store.updateActiveDataset { $0.metadata.testedEI = max(6, val) } }
+          ), format: .number)
+          .labelsHidden()
+          .textFieldStyle(.roundedBorder)
+          .monospacedDigit()
+          .frame(width: 95)
+        }
+      }
+      Section("Development Chemistry & Time") {
+        LabeledContent("Developer & Dilution") {
           DeveloperComboBox(selection: Binding(
             get: { dataset.metadata.developer },
             set: { val in store.updateActiveDataset { $0.metadata.developer = val } }
@@ -131,7 +138,7 @@ struct ParametersTabView: View {
                 }
               }
             )) {
-              ForEach(0..<60, id: \.self) { m in
+              ForEach(0..<60, id: \Int.self) { m in
                 Text(String(format: "%02d min", m)).tag(m)
               }
             }
@@ -150,7 +157,7 @@ struct ParametersTabView: View {
                 }
               }
             )) {
-              ForEach(0..<60, id: \.self) { s in
+              ForEach(0..<60, id: \Int.self) { s in
                 Text(String(format: "%02d sec", s)).tag(s)
               }
             }
@@ -158,25 +165,29 @@ struct ParametersTabView: View {
             .frame(width: 88)
           }
         }
-        LabeledContent("Recommended Development Time") {
+
+        LabeledContent("Datasheet Starting Time") {
           HStack(spacing: 8) {
             Text(recommendation.formattedTime)
               .font(.body.monospacedDigit().weight(.semibold))
               .foregroundColor(recommendation.hasWarning ? .orange : .primary)
 
-            if canApplyRecommendation {
-              Button("Apply") {
+            if DevTimeFormatter.parseMinutes(from: recommendation.formattedTime) != nil,
+               !recommendation.formattedTime.contains("+"),
+               dataset.metadata.devTime != recommendation.formattedTime {
+              Button("Use Starting Time") {
                 store.updateActiveDataset {
                   $0.metadata.devTime = recommendation.formattedTime
                 }
               }
               .controlSize(.small)
-              .help("Set Development Time to \(recommendation.formattedTime)")
+              .help("Set Development Time to the temperature-compensated manufacturer datasheet starting point")
             }
 
             Text(recommendation.provenanceTag)
               .font(.caption)
               .foregroundColor(.secondary)
+              .lineLimit(1)
           }
         }
 
@@ -198,7 +209,7 @@ struct ParametersTabView: View {
           get: { dataset.metadata.temperatureC },
           set: { val in store.updateActiveDataset { $0.metadata.temperatureC = val } }
         )) {
-          ForEach(temperaturesC, id: \.self) { t in
+          ForEach(temperaturesC, id: \Double.self) { t in
             let cStr = t.truncatingRemainder(dividingBy: 1) == 0
               ? String(format: "%.0f°C", t)
               : String(format: "%.1f°C", t)
@@ -206,7 +217,7 @@ struct ParametersTabView: View {
           }
         }
 
-        Picker("Agitation", selection: Binding(
+        Picker("Agitation Protocol", selection: Binding(
           get: { dataset.metadata.agitation },
           set: { val in store.updateActiveDataset { $0.metadata.agitation = val } }
         )) {
@@ -214,77 +225,9 @@ struct ParametersTabView: View {
             Text(protocolItem.rawValue).tag(protocolItem)
           }
         }
-
-        taskSpecificTargetControls
       }
     }
     .formStyle(.grouped)
     .controlSize(.regular)
-  }
-
-  private var developmentSectionTitle: String {
-    switch project.calibrationTask {
-    case .kodakContrastIndex:
-      return "Development & Kodak Contrast Index Target"
-    case .ilfordAverageGradient:
-      return "Development & Ilford Ḡ Target"
-    case .temperatureConstantK:
-      return "Development & Temperature Conditions"
-    case .isoFilmSpeed:
-      return "Development & ISO 6:1993 Conditions"
-    }
-  }
-
-  @ViewBuilder
-  private var taskSpecificTargetControls: some View {
-    switch project.calibrationTask {
-    case .kodakContrastIndex:
-      Picker("Project Enlarger Target", selection: Binding(
-        get: { project.enlargerTarget },
-        set: { val in
-          store.updateProject { $0.enlargerTarget = val }
-        }
-      )) {
-        ForEach(EnlargerTarget.allCases) { target in
-          Text(target.rawValue).tag(target)
-        }
-      }
-
-    case .ilfordAverageGradient:
-      Picker("Project Ilford Ḡ Target", selection: Binding(
-        get: { project.ilfordGBarTarget },
-        set: { val in
-          store.updateProject { $0.ilfordGBarTarget = val }
-        }
-      )) {
-        ForEach(IlfordGBarTarget.allCases) { target in
-          Text(target.rawValue).tag(target)
-        }
-      }
-
-    case .temperatureConstantK:
-      Picker("Baseline Reference Temp", selection: Binding(
-        get: { project.referenceTempC },
-        set: { val in
-          store.updateProject { $0.referenceTempC = val }
-        }
-      )) {
-        ForEach(temperaturesC, id: \.self) { t in
-          let cStr = t.truncatingRemainder(dividingBy: 1) == 0
-            ? String(format: "%.0f°C", t)
-            : String(format: "%.1f°C", t)
-          Text(cStr).tag(t)
-        }
-      }
-
-      Text("Tip: Check 2+ datasets with identical contrast (C.I. or Ḡ) developed at different temperatures (18°C–24°C recommended) to solve k.")
-        .font(.caption)
-        .foregroundColor(.secondary)
-
-    case .isoFilmSpeed:
-      Text("ISO 6:1993 Method: Point m at Base+Fog + 0.10; Point n at +1.30 log E. Check multiple development times to interpolate ΔD = 0.80 (Annex A).")
-        .font(.caption)
-        .foregroundColor(.secondary)
-    }
   }
 }

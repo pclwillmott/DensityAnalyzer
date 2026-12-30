@@ -32,6 +32,8 @@
 //                               section numbering & fixed sheet height
 //   28/12/2026  Paul Willmott - Updated default task to .kodakContrastIndex
 //                               after moving negative development to .filmworkflow
+//   30/12/2026  Paul Willmott - Updated default task to unified
+//                               .developmentTime & sized sheet for 3 tasks
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -44,7 +46,7 @@ struct NewProjectAssistantView: View {
   @Bindable var store: ProjectStore
   @Environment(\.dismiss) private var dismiss
 
-  @State private var selectedTask: CalibrationTask = .kodakContrastIndex
+  @State private var selectedTask: CalibrationTask = .developmentTime
 
   var body: some View {
     VStack(spacing: 0) {
@@ -126,7 +128,7 @@ struct NewProjectAssistantView: View {
       .padding(.vertical, 12)
       .background(Color(NSColor.controlBackgroundColor))
     }
-    .frame(width: 560, height: 430)
+    .frame(width: 560, height: 375)
     .onAppear {
       let remembered = UserDefaultsTemplate.load()
       selectedTask = remembered.calibrationTask

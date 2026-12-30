@@ -30,6 +30,12 @@
 //                               removed Notes column from schedule grid
 //   28/12/2026  Paul Willmott - Added optional Batch / Sheet Label for batch
 //                               step-wedge printing & Manage Lenses… shortcut
+//   30/12/2026  Paul Willmott - Renamed Step-Wedge Control Sheet, added Save &
+//                               Print… stub .filmstrip option, added free-form
+//                               Film Batch Number and Film Expiry Date fields,
+//                               added Widest/Narrowest Allowed Aperture bounds
+//                               & deep-linked Manage Lenses… to active lens
+//   30/12/2026  Paul Willmott - Updated FilmStripCSVManager reference
 // -----------------------------------------------------------------------------
 
 import SwiftUI
@@ -37,11 +43,13 @@ import AppKit
 
 private struct StepWedgeToolState: Codable {
   var batchLabel: String = ""
+  var filmBatchNumber: String = ""
+  var filmExpiryDate: String = ""
   var wedgeMode: WedgeStepMode
   var filmStock: String
   var exposureSettings: CameraExposureSettings
 
-  private static let storageKey = "com.densityanalyzer.stepWedgeTool.v1"
+  private static let storageKey = "com.densityanalyzer.stepWedgeTool.v2"
 
   static func load() -> StepWedgeToolState {
     if let data = UserDefaults.standard.data(forKey: storageKey),
@@ -50,6 +58,8 @@ private struct StepWedgeToolState: Codable {
     }
     return StepWedgeToolState(
       batchLabel: "",
+      filmBatchNumber: "",
+      filmExpiryDate: "",
       wedgeMode: .elevenStep,
       filmStock: "Ilford FP4 Plus 125",
       exposureSettings: .default
@@ -68,6 +78,8 @@ struct CreateStepWedgeView: View {
   @Environment(\.openSettings) private var openSettings
 
   @State private var batchLabel: String = ""
+  @State private var filmBatchNumber: String = ""
+  @State private var filmExpiryDate: String = ""
   @State private var wedgeMode: WedgeStepMode = .elevenStep
   @State private var filmStock: String = "Ilford FP4 Plus 125"
   @State private var settings: CameraExposureSettings = .default
@@ -89,7 +101,8 @@ struct CreateStepWedgeView: View {
 
   var body: some View {
     let activeLens = resolvedSettings.effectiveLensProfile
-    let availableStops = activeLens.availableApertures(allowHalfStops: wedgeMode == .twentyOneStep)
+    let lensSupportedStops = activeLens.availableApertures(allowHalfStops: wedgeMode == .twentyOneStep)
+    let availableStops = resolvedSettings.validApertures(for: wedgeMode)
     let validShutters = resolvedSettings.validShutters
     let exposureSteps = StepWedgeCalculator.generate(
       wedgeMode: wedgeMode,
@@ -132,6 +145,22 @@ struct CreateStepWedgeView: View {
               Text("\(preset.name) (ISO \(preset.boxISO))").tag(preset.name)
             }
           }
+
+          TextField("Film Batch Number", text: Binding(
+            get: { filmBatchNumber },
+            set: { newBatch in
+              filmBatchNumber = newBatch
+              persistState()
+            }
+          ), prompt: Text("Optional (e.g., 42B109)"))
+
+          TextField("Film Expiry Date", text: Binding(
+            get: { filmExpiryDate },
+            set: { newExpiry in
+              filmExpiryDate = newExpiry
+              persistState()
+            }
+          ), prompt: Text("Optional (e.g., 2028-06)"))
         }
 
         Section("Camera & Lens") {
@@ -153,8 +182,12 @@ struct CreateStepWedgeView: View {
           }
 
           HStack {
+            Text("Lens Physical Range: \(activeLens.widestAperture.label) – \(activeLens.narrowestAperture.label)")
+              .font(.caption)
+              .foregroundColor(.secondary)
             Spacer()
             Button("Manage Lenses…") {
+              lensStore.pendingSettingsLensID = activeLens.id
               openSettings()
             }
             .controlSize(.small)
@@ -194,7 +227,47 @@ struct CreateStepWedgeView: View {
             }
           }
         }
-        Section("Test Shutter Limits & Blank Frames") {
+        Section("Test Exposure Limits & Blank Frames") {
+          Picker("Widest Allowed Aperture", selection: Binding(
+            get: {
+              lensSupportedStops.contains(resolvedSettings.widestAllowedAperture)
+                ? resolvedSettings.widestAllowedAperture
+                : (lensSupportedStops.first ?? .f2_8)
+            },
+            set: { newWide in
+              settings.widestAllowedAperture = newWide
+              if settings.narrowestAllowedAperture.rawValue < newWide.rawValue {
+                settings.narrowestAllowedAperture = newWide
+              }
+              settings.clampMeteredAperture(for: wedgeMode)
+              persistState()
+            }
+          )) {
+            ForEach(lensSupportedStops) { stop in
+              Text(stop.label).tag(stop)
+            }
+          }
+
+          Picker("Narrowest Allowed Aperture", selection: Binding(
+            get: {
+              lensSupportedStops.contains(resolvedSettings.narrowestAllowedAperture)
+                ? resolvedSettings.narrowestAllowedAperture
+                : (lensSupportedStops.last ?? .f22)
+            },
+            set: { newNarrow in
+              settings.narrowestAllowedAperture = newNarrow
+              if settings.widestAllowedAperture.rawValue > newNarrow.rawValue {
+                settings.widestAllowedAperture = newNarrow
+              }
+              settings.clampMeteredAperture(for: wedgeMode)
+              persistState()
+            }
+          )) {
+            ForEach(lensSupportedStops) { stop in
+              Text(stop.label).tag(stop)
+            }
+          }
+
           Picker("Slowest Allowed Shutter", selection: Binding(
             get: { resolvedSettings.slowestShutter },
             set: { newSlow in
@@ -294,17 +367,7 @@ struct CreateStepWedgeView: View {
         Spacer()
 
         Button("Print Step Wedge…") {
-          let trimmedBatch = batchLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-          let sheetTitle = trimmedBatch.isEmpty
-            ? "Step-Wedge Cheat Sheet"
-            : "Step-Wedge Cheat Sheet — \(trimmedBatch)"
-          StepWedgePDFExporter.printSheet(
-            steps: exposureSteps,
-            filmStock: selectedFilmPreset.name,
-            boxISO: selectedFilmPreset.boxISO,
-            lensName: resolvedSettings.lensName,
-            title: sheetTitle
-          )
+          handleSaveAndPrint(exposureSteps: exposureSteps)
         }
         .buttonStyle(.borderedProminent)
       }
@@ -312,11 +375,13 @@ struct CreateStepWedgeView: View {
       .padding(.vertical, 10)
       .background(Color(NSColor.controlBackgroundColor))
     }
-    .frame(minWidth: 540, idealWidth: 580, minHeight: 740, idealHeight: 790)
+    .frame(minWidth: 540, idealWidth: 580, minHeight: 820, idealHeight: 870)
     .onAppear {
       if !hasLoaded {
         let saved = StepWedgeToolState.load()
         batchLabel = saved.batchLabel
+        filmBatchNumber = saved.filmBatchNumber
+        filmExpiryDate = saved.filmExpiryDate
         wedgeMode = saved.wedgeMode
         filmStock = saved.filmStock
         settings = saved.exposureSettings
@@ -325,9 +390,56 @@ struct CreateStepWedgeView: View {
     }
   }
 
+  private func handleSaveAndPrint(exposureSteps: [ExposureStep]) {
+    let trimmedBatch = batchLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedFilmBatch = filmBatchNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedExpiry = filmExpiryDate.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let sheetTitle = trimmedBatch.isEmpty
+      ? "Step-Wedge Control Sheet"
+      : "Step-Wedge Control Sheet — \(trimmedBatch)"
+
+    let alert = NSAlert()
+    alert.messageText = "Save Stub .filmstrip File?"
+    alert.informativeText = "Would you like to save a pre-filled .filmstrip template for this step wedge before printing the Step-Wedge Control Sheet?"
+    alert.addButton(withTitle: "Save & Print…")
+    alert.addButton(withTitle: "Print Only")
+    alert.addButton(withTitle: "Cancel")
+    alert.alertStyle = .informational
+
+    let response = alert.runModal()
+    if response == .alertThirdButtonReturn {
+      return
+    }
+
+    if response == .alertFirstButtonReturn {
+      let saved = FilmStripCSVManager.exportStubFilmStrip(
+        mode: wedgeMode,
+        rollNumber: trimmedBatch.isEmpty ? "01" : trimmedBatch,
+        filmStock: selectedFilmPreset.name,
+        filmBatchNumber: trimmedFilmBatch,
+        filmExpiryDate: trimmedExpiry,
+        testedEI: selectedFilmPreset.boxISO
+      )
+      guard saved else { return }
+    }
+
+    StepWedgePDFExporter.printSheet(
+      steps: exposureSteps,
+      filmStock: selectedFilmPreset.name,
+      boxISO: selectedFilmPreset.boxISO,
+      filmBatchNumber: trimmedFilmBatch,
+      filmExpiryDate: trimmedExpiry,
+      lensName: resolvedSettings.lensName,
+      title: sheetTitle
+    )
+  }
+
   private func persistState() {
     StepWedgeToolState(
       batchLabel: batchLabel,
+      filmBatchNumber: filmBatchNumber,
+      filmExpiryDate: filmExpiryDate,
       wedgeMode: wedgeMode,
       filmStock: filmStock,
       exposureSettings: settings
